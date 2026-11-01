@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase, contractDB } from "@/lib/supabase";
+import { contractDB } from "@/lib/supabase";
+import { db } from "@/lib/db";
 import {
   computeAverages,
   countSubmissions,
@@ -27,34 +28,26 @@ export async function GET(req: NextRequest) {
   if (!sigla || !programa) return NextResponse.json({ error: "sigla e programa são obrigatórios" }, { status: 400 });
 
   try {
-    const PAGE_SIZE = 1000;
-    const rows: RespostaRow[] = [];
-    let from = 0;
-    for (;;) {
-      let query = supabase
-        .from("rse_responses")
-        .select("submission_id, respondent_id, turma, section, question, answer_value, answer_text")
-        .eq("sigla", sigla)
-        .eq("programa", programa)
-        .range(from, from + PAGE_SIZE - 1);
-      if (turmas.length > 0) query = query.in("turma", turmas);
-      const { data, error } = await query;
-      if (error) throw error;
-      if (!data || data.length === 0) break;
-      rows.push(
-        ...data.map((r) => ({
-          submissionId: r.submission_id,
-          respondentId: r.respondent_id,
-          turma: r.turma,
-          section: r.section,
-          question: r.question,
-          answerValue: r.answer_value,
-          answerText: r.answer_text,
-        })),
-      );
-      if (data.length < PAGE_SIZE) break;
-      from += PAGE_SIZE;
-    }
+    const filtroTurma = turmas.length > 0;
+    const raw = (await db()`
+      select submission_id, respondent_id, turma, section, question, answer_value, answer_text
+      from rse_responses
+      where sigla = ${sigla} and programa = ${programa}
+        and (${!filtroTurma} or turma = any(${turmas}))
+      -- Ordem explícita: o relatório numera participantes e ordena perguntas pela ordem em que
+      -- as linhas chegam. Antes dependia da ordem física da tabela (não garantida pelo Postgres).
+      order by submitted_at nulls last, submission_id, question
+    `) as Record<string, unknown>[];
+    const rows: RespostaRow[] = raw.map((r) => ({
+      submissionId: r.submission_id as string | null,
+      respondentId: r.respondent_id as string | null,
+      turma: r.turma as string | null,
+      section: r.section as string | null,
+      question: r.question as string,
+      // numeric chega como string do driver — o resto do código espera number, como no PostgREST
+      answerValue: r.answer_value == null ? null : Number(r.answer_value),
+      answerText: r.answer_text as string | null,
+    }));
 
     const turmasNoScope = [...new Set(rows.map((r) => r.turma).filter((t): t is string => Boolean(t)))].sort();
 
@@ -91,12 +84,12 @@ export async function GET(req: NextRequest) {
         contratoBySigla.set(turmaKey(r.sigla, r.programa, r.turma), { formador: r.formador, sessao_inicio: r.sessao_inicio, sessao_fim: r.sessao_fim });
       }
     }
-    const { data: overridesData } = await supabase
-      .from("rse_turma_overrides")
-      .select("sigla, programa, turma, formador, sessao_inicio, sessao_fim")
-      .eq("sigla", sigla)
-      .eq("programa", programa)
-      .in("turma", turmasNoScope.length > 0 ? turmasNoScope : [""]);
+    const overridesData = (await db()`
+      select sigla, programa, turma, formador, to_char(sessao_inicio, 'YYYY-MM-DD') as sessao_inicio,
+             to_char(sessao_fim, 'YYYY-MM-DD') as sessao_fim
+      from rse_turma_overrides
+      where sigla = ${sigla} and programa = ${programa} and turma = any(${turmasNoScope})
+    `) as { sigla: string; programa: string; turma: string; formador: string | null; sessao_inicio: string | null; sessao_fim: string | null }[];
     const overrideBySigla = new Map((overridesData ?? []).map((o) => [turmaKey(o.sigla, o.programa, o.turma), o]));
     const turmasInfo = turmasNoScope.map((turma) => {
       const key = turmaKey(sigla, programa, turma);

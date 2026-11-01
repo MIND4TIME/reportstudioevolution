@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase, contractDB } from "@/lib/supabase";
+import { contractDB } from "@/lib/supabase";
+import { db, upsertResponses, type ResponseRow } from "@/lib/db";
 import { parseIdentifier } from "@/lib/parse-identifier";
 
 // Migração do histórico (ticket 05) — operação ÚNICA, não um cron. Lê tudo o que já está
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
       if (error) throw error;
       if (!data || data.length === 0) break;
 
-      const rows = data.map((r) => {
+      const rows: ResponseRow[] = data.map((r) => {
         const origem = computeOrigem(r.respondent_id, r.client_raw, r.sigla, r.programa, r.turma);
         counts[origem] += 1;
         if (r.submitted_at && (!maxSubmittedAt || r.submitted_at > maxSubmittedAt)) maxSubmittedAt = r.submitted_at;
@@ -92,10 +93,11 @@ export async function GET(req: NextRequest) {
 
       if (commit) {
         if (!(await ensureMigradoForm())) throw new Error("Falha a criar rse_forms placeholder 'migrado-05'");
-        const { error: upsertError } = await supabase
-          .from("rse_responses")
-          .upsert(rows, { onConflict: "submission_id,question_id,question" });
-        if (upsertError) errors.push(`page ${from}: ${upsertError.message}`);
+        try {
+          await upsertResponses(rows);
+        } catch (upsertError) {
+          errors.push(`page ${from}: ${(upsertError as Error).message}`);
+        }
       }
 
       if (data.length < PAGE_SIZE) break;
@@ -103,10 +105,11 @@ export async function GET(req: NextRequest) {
     }
 
     if (commit && maxSubmittedAt) {
-      await supabase.from("rse_meta").upsert(
-        { key: "historico_cutoff", value: { submitted_at: maxSubmittedAt, migrated_at: new Date().toISOString(), rows: totalRows } },
-        { onConflict: "key" },
-      );
+      const value = { submitted_at: maxSubmittedAt, migrated_at: new Date().toISOString(), rows: totalRows };
+      await db()`
+        insert into rse_meta (key, value) values ('historico_cutoff', ${JSON.stringify(value)}::jsonb)
+        on conflict (key) do update set value = excluded.value, updated_at = now()
+      `;
     }
 
     return NextResponse.json({ commit, totalRows, counts, cutoff: maxSubmittedAt, errors });
@@ -118,10 +121,14 @@ export async function GET(req: NextRequest) {
 let migradoFormEnsured = false;
 async function ensureMigradoForm(): Promise<boolean> {
   if (migradoFormEnsured) return true;
-  const { error } = await supabase
-    .from("rse_forms")
-    .upsert({ tally_form_id: "migrado-05", name: "Migração do histórico (ticket 05)" }, { onConflict: "tally_form_id" });
-  if (error) return false;
+  try {
+    await db()`
+      insert into rse_forms (tally_form_id, name) values ('migrado-05', 'Migração do histórico (ticket 05)')
+      on conflict (tally_form_id) do update set name = excluded.name
+    `;
+  } catch {
+    return false;
+  }
   migradoFormEnsured = true;
   return true;
 }

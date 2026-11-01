@@ -10,15 +10,17 @@ input obtido sem intervenção manual. Planeamento fechado em `map.md`; isto é 
 
 ## Stack
 
-Next.js 16 (App Router) + React 19 + TypeScript strict + Tailwind v4 + Supabase. Convenções
+Next.js 16 (App Router) + React 19 + TypeScript strict + Tailwind v4 + Neon (base própria) +
+Supabase (só o contrato de leitura). Desvio às convenções M4T registado no ADR 0002. Convenções
 completas em `M4T_STACK_CONVENTIONS.md`.
 
-## Estado atual (15 set 2026)
+## Estado atual (1 nov 2026)
 
 | Peça | Estado |
 |---|---|
+| Base própria no Neon (ADR 0002) | ✅ Migrada a 1 nov 2026 — projeto Neon `steep-feather-71057874` (`reportstudioevolution`, eu-central-1). Cópia validada por hash; relatórios dos 43 sigla+programa comparados com a versão Supabase (40 iguais, 3 CTW com nome completo em vez de só apelido). Ordem das linhas do relatório agora explícita. Projeto Supabase antigo `wljjwudodkcyibhrurqi` ainda existe — por apagar. |
+| Edições versionadas + "Ver original" (ADR 0002) | ⬜ Por fazer. |
 | Scaffold do repo (template M4T) | ✅ Feito. `npm run build`/`dev` validados. |
-| Base própria — projeto Supabase dedicado (`wljjwudodkcyibhrurqi`) | ✅ Criado, `eu-west-1`, free tier. |
 | Contrato de leitura (`04`) | ✅ Implementado. Schema `rse_contract` em `iisvudxjyuciuytlfiva`, 4 views, testado ponta a ponta via cliente separado. |
 | Ingestão sem Sheets (`08`) | ✅ **Ligado** (`RSE_INGEST_ENABLED=true`, 21 set 2026). Filtro de deduplicação (`submitted_at > rse_meta.historico_cutoff`) validado — 820 linhas novas gravadas sem duplicar as 28 448 do `05`. **Sem cron ainda** — só corre quando alguém chama `GET /api/ingest/tally` à mão; agendamento real só faz sentido depois do deploy (fora de scope, só local por agora). |
 | Migração do histórico (`05`) — parte 1 (o que já estava no Supabase) | ✅ Gravado: 28 448 linhas, 2 006 respondentes em `rse_responses` (`tally` 24 333 · `sheet_manual` 15 · `legacy` 4 100). Cutoff fixo em `rse_meta.historico_cutoff` = `2026-09-14T16:29:11Z`. |
@@ -28,15 +30,13 @@ completas em `M4T_STACK_CONVENTIONS.md`.
 
 ## Duas bases de dados — não confundir
 
-Este repo fala com **dois projetos Supabase diferentes**, propositadamente:
-
-| | Projeto | Papel | Cliente em `lib/supabase.ts` |
+| | Onde | Papel | Cliente |
 |---|---|---|---|
-| **Base própria** | `wljjwudodkcyibhrurqi` (nome "reportstudioevolution") | Vazia à partida. Onde vivem as tabelas próprias deste repo — curadoria, ingestão do `08`. `NEXT_PUBLIC_SUPABASE_*` | `supabase` / `getSupabase()` |
-| **Contrato de leitura** | `iisvudxjyuciuytlfiva` (dashboard "M4T-DEV" — é a produção real do m4t-op) | Só leitura, só schema `rse_contract`. `RSE_CONTRACT_SUPABASE_*` | `contractDB()` |
+| **Base própria** | Neon `steep-feather-71057874` (`DATABASE_URL`) | Tabelas deste repo — `rse_responses`, `rse_forms`, `rse_meta`, `rse_turma_overrides`. Schema em `db/*.sql` (`node scripts/apply-schema.mjs`). | `db()` em `lib/db.ts` (SQL tagged template, só server-side) |
+| **Contrato de leitura** | Supabase `iisvudxjyuciuytlfiva` (dashboard "M4T-DEV" — é a produção real do m4t-op) | Só leitura, só schema `rse_contract`. `RSE_CONTRACT_SUPABASE_*` | `contractDB()` em `lib/supabase.ts` |
 
 **Nunca as trocar.** Escrever na base própria é seguro; escrever (ou sequer ler `public.*`) na do
-contrato viola a restrição dura do mapa.
+contrato viola a restrição dura do mapa. `supabase/rse_app/*.sql` é histórico (base antiga).
 
 ## Contrato de leitura — como usar
 
@@ -71,12 +71,14 @@ este esforço** — está pausado por defeito e tem dados de um CRM/agente de ve
 Nada aqui escreve em `public.*` nem afeta o pipeline Tally→Sheets→Apps Script/`sync-sheets` da
 produção atual. Este repo só lê.
 
-## Armadilha conhecida: limite de 1000 linhas do Supabase
+## Armadilha conhecida: limite de 1000 linhas (só no contrato)
 
-Qualquer `.select()` sem `.range()`/`.limit()` explícito só devolve as primeiras 1000 linhas —
-com `rse_responses` a passar de 29k, isto já escondeu clientes inteiros do seletor em silêncio
-(sem erro, só dados a menos, ordem arbitrária de quem "sobrevive"). Toda a rota que lê
-`rse_responses` na íntegra (não filtrada a um sigla+programa) tem de paginar em loop com
-`.range(from, from+999)` até `data.length < 1000` — ver `app/api/report/scope/route.ts` ou
-`app/api/migrate/historico/route.ts` como referência. Verificar isto primeiro sempre que uma
-rota nova parecer devolver "menos do que devia" sem erro nenhum.
+O PostgREST do Supabase só devolve 1000 linhas por `.select()` sem `.range()` — sem erro, só dados a
+menos. Já não afeta a base própria (Neon, SQL direto, sem limite), mas continua a valer para
+`contractDB()`: qualquer leitura grande do contrato tem de paginar em loop com `.range()` (ver
+`app/api/migrate/historico/route.ts`).
+
+## Ordem das linhas
+
+Nunca depender da ordem física da tabela: o relatório numera "Participante N" e ordena perguntas
+pela ordem de chegada das linhas — por isso `report/data` tem `order by` explícito.

@@ -105,7 +105,10 @@ export function buildParticipantTable(rows: RespostaRow[]): Participante[] {
   const participantes: Participante[] = [];
   for (const [submissionId, subRows] of bySubmission) {
     n += 1;
-    const nomeRow = subRows.find((r) => NOME_QUESTION_RE.test(r.question) && r.answerText?.trim());
+    // Há forms com "00. Nome" (nome completo) e também "Primeiro nome"/"Último nome" — a pergunta
+    // numerada ganha; antes a escolha dependia da ordem física das linhas.
+    const comNome = subRows.filter((r) => NOME_QUESTION_RE.test(r.question) && r.answerText?.trim());
+    const nomeRow = comNome.find((r) => /^\s*\d+\.\s/.test(r.question)) ?? comNome[0];
     const nome = nomeRow?.answerText?.trim() || `Participante ${n}`;
     const respostas = subRows
       .filter((r) => r.answerValue !== null && Number.isFinite(r.answerValue))

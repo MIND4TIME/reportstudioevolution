@@ -1,38 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/supabase";
 import { contractDB } from "@/lib/supabase";
+import { db } from "@/lib/db";
 import { mergeFormadorDatas, turmaKey } from "@/lib/curadoria";
 
 // Ticket 03: formador/datas derivados de turma_info (contrato de leitura), corrigíveis à mão.
 // A correção fica em rse_turma_overrides (base própria) — nunca escreve no contrato.
 
-const PAGE_SIZE = 1000;
-
 export async function GET() {
   try {
     // Turmas distintas com respostas resolvidas (sigla/programa/turma preenchidos).
-    const seen = new Set<string>();
-    const turmas: { sigla: string; programa: string; turma: string }[] = [];
-    let from = 0;
-    for (;;) {
-      const { data, error } = await supabase
-        .from("rse_responses")
-        .select("sigla, programa, turma")
-        .not("sigla", "is", null)
-        .not("programa", "is", null)
-        .not("turma", "is", null)
-        .range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      if (!data || data.length === 0) break;
-      for (const r of data) {
-        const key = turmaKey(r.sigla as string, r.programa as string, r.turma as string);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        turmas.push({ sigla: r.sigla as string, programa: r.programa as string, turma: r.turma as string });
-      }
-      if (data.length < PAGE_SIZE) break;
-      from += PAGE_SIZE;
-    }
+    const turmas = (await db()`
+      select distinct sigla, programa, turma
+      from rse_responses
+      where sigla is not null and programa is not null and turma is not null
+    `) as { sigla: string; programa: string; turma: string }[];
 
     // Derivado do contrato — turma_info é pequena (uma linha por turma), sem paginar à parte.
     const contratoBySigla = new Map<string, { formador: string | null; sessao_inicio: string | null; sessao_fim: string | null }>();
@@ -52,11 +33,12 @@ export async function GET() {
       }
     }
 
-    const { data: overridesData, error: overridesError } = await supabase
-      .from("rse_turma_overrides")
-      .select("sigla, programa, turma, formador, sessao_inicio, sessao_fim");
-    if (overridesError) throw overridesError;
-    const overrideBySigla = new Map((overridesData ?? []).map((o) => [turmaKey(o.sigla, o.programa, o.turma), o]));
+    const overridesData = (await db()`
+      select sigla, programa, turma, formador, to_char(sessao_inicio, 'YYYY-MM-DD') as sessao_inicio,
+             to_char(sessao_fim, 'YYYY-MM-DD') as sessao_fim
+      from rse_turma_overrides
+    `) as { sigla: string; programa: string; turma: string; formador: string | null; sessao_inicio: string | null; sessao_fim: string | null }[];
+    const overrideBySigla = new Map(overridesData.map((o) => [turmaKey(o.sigla, o.programa, o.turma), o]));
 
     const resultado = turmas
       .map((t) => {
@@ -87,19 +69,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "sigla, programa e turma são obrigatórios" }, { status: 400 });
     }
 
-    const { error } = await supabase.from("rse_turma_overrides").upsert(
-      {
-        sigla,
-        programa,
-        turma,
-        formador: formador?.trim() || null,
-        sessao_inicio: sessaoInicio || null,
-        sessao_fim: sessaoFim || null,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "sigla,programa,turma" },
-    );
-    if (error) throw error;
+    await db()`
+      insert into rse_turma_overrides (sigla, programa, turma, formador, sessao_inicio, sessao_fim, updated_at)
+      values (${sigla}, ${programa}, ${turma}, ${formador?.trim() || null}, ${sessaoInicio || null}, ${sessaoFim || null}, now())
+      on conflict (sigla, programa, turma) do update set
+        formador = excluded.formador, sessao_inicio = excluded.sessao_inicio,
+        sessao_fim = excluded.sessao_fim, updated_at = excluded.updated_at
+    `;
 
     return NextResponse.json({ ok: true });
   } catch (e: unknown) {

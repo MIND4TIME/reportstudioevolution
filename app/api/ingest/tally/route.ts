@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/supabase";
+import { db, upsertResponses } from "@/lib/db";
 import { listAllForms, fetchFormSubmissions, extractSubmissions } from "@/lib/tally";
 import { parseIdentifier, isUnresolved } from "@/lib/parse-identifier";
 
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
   };
 
   try {
-    const { data: cutoffMeta } = await supabase.from("rse_meta").select("value").eq("key", "historico_cutoff").maybeSingle();
+    const [cutoffMeta] = await db()`select value from rse_meta where key = 'historico_cutoff'`;
     const cutoff = (cutoffMeta?.value as { submitted_at?: string } | undefined)?.submitted_at ?? null;
     summary.cutoff = cutoff;
 
@@ -51,27 +51,24 @@ export async function GET(req: NextRequest) {
 
     // tipo/lingua são curados à mão por form (não vêm do Tally) — ler o que já existe antes
     // de fazer upsert, para não apagar uma curadoria feita entretanto.
-    const { data: existingForms } = await supabase.from("rse_forms").select("tally_form_id, tipo, lingua");
-    const curatedByFormId = new Map((existingForms ?? []).map((f) => [f.tally_form_id, f]));
+    const existingForms = (await db()`select tally_form_id, tipo, lingua from rse_forms`) as {
+      tally_form_id: string;
+      tipo: string | null;
+      lingua: string | null;
+    }[];
+    const curatedByFormId = new Map(existingForms.map((f) => [f.tally_form_id, f]));
 
     for (const form of forms) {
       try {
         const curated = curatedByFormId.get(form.id);
         if (!dryRun) {
-          const { error } = await supabase
-            .from("rse_forms")
-            .upsert(
-              {
-                tally_form_id: form.id,
-                name: form.name,
-                workspace_id: form.workspaceId,
-                tipo: curated?.tipo ?? null,
-                lingua: curated?.lingua ?? null,
-                last_synced_at: new Date().toISOString(),
-              },
-              { onConflict: "tally_form_id" },
-            );
-          if (error) throw error;
+          await db()`
+            insert into rse_forms (tally_form_id, name, workspace_id, tipo, lingua, last_synced_at)
+            values (${form.id}, ${form.name}, ${form.workspaceId}, ${curated?.tipo ?? null}, ${curated?.lingua ?? null}, now())
+            on conflict (tally_form_id) do update set
+              name = excluded.name, workspace_id = excluded.workspace_id, tipo = excluded.tipo,
+              lingua = excluded.lingua, last_synced_at = excluded.last_synced_at
+          `;
         }
 
         const formData = await fetchFormSubmissions(form.id);
@@ -103,10 +100,7 @@ export async function GET(req: NextRequest) {
         });
 
         if (!dryRun && rows.length > 0) {
-          const { error } = await supabase
-            .from("rse_responses")
-            .upsert(rows, { onConflict: "submission_id,question_id,question" });
-          if (error) throw error;
+          await upsertResponses(rows);
         }
         summary.rowsWritten += dryRun ? 0 : rows.length;
         summary.formsProcessed += 1;
