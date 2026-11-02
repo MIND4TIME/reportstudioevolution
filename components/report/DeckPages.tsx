@@ -175,7 +175,17 @@ export function ChartPage(props: {
   );
 }
 
-export function ParticipantTablePage({ pageId, turma, participantes }: { pageId: string; turma: string; participantes: Participante[] }) {
+export function ParticipantTablePage({
+  pageId,
+  turma,
+  participantes,
+  rotulos,
+}: {
+  pageId: string;
+  turma: string;
+  participantes: Participante[];
+  rotulos: Record<string, string>;
+}) {
   const colunas = participantColumns(participantes);
   const medias = participantes.map((p) => p.media).filter((m): m is number => m !== null);
   const mediaGlobal = medias.length ? (medias.reduce((a, b) => a + b, 0) / medias.length).toFixed(1) : "—";
@@ -191,7 +201,7 @@ export function ParticipantTablePage({ pageId, turma, participantes }: { pageId:
                 <th className="participant">Participante</th>
                 {colunas.map((q) => (
                   <th key={q} title={q}>
-                    {shortEvalHeader(q)}
+                    {shortEvalHeader(q, rotulos[q])}
                   </th>
                 ))}
                 <th className="avg-col">Média</th>

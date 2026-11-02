@@ -11,6 +11,15 @@ import {
   type RespostaRow,
 } from "@/lib/report";
 import { mergeFormadorDatas, turmaKey } from "@/lib/curadoria";
+import {
+  buildLabelMap,
+  curadoriaKey,
+  ordenarPorCuradoria,
+  textQuestionKeys,
+  type ProgramConfig,
+  type QuestionLabel,
+  type TextQuestion,
+} from "@/lib/report-curadoria";
 
 // Payload já agregado (médias, não a tabela crua) — decisão do 04: preferir agregação no
 // servidor. sigla+programa obrigatórios; turma opcional (repete várias vezes na query para
@@ -51,19 +60,41 @@ export async function GET(req: NextRequest) {
 
     const turmasNoScope = [...new Set(rows.map((r) => r.turma).filter((t): t is string => Boolean(t)))].sort();
 
+    // Curadoria (report_*, base própria): título/subtítulo, rótulos + ordem, perguntas abertas.
+    const [configRows, labelRows, textRows] = await Promise.all([
+      db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
+      db()`select question, label, sort_order from report_question_labels`,
+      db()`select tipo, programa, question from report_text_questions where programa = ${programa} or programa is null`,
+    ]);
+    const config = (configRows as ProgramConfig[])[0] ?? null;
+    const labels = buildLabelMap(labelRows as QuestionLabel[]);
+    const locked = config?.locked ?? false;
+    const avg = (rs: RespostaRow[]) => ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels);
+
     function buildSection(name: "assessment" | "evaluation") {
       const secRows = rows.filter((r) => isSection(r.section, name));
       const porTurma = [...groupByTurma(secRows)].map(([turma, tRows]) => ({
         turma,
-        averages: computeAverages(tRows),
+        averages: avg(tRows),
         responseCount: countSubmissions(tRows),
       }));
+      // locked (como no antigo): só as perguntas abertas curadas; senão, todas.
+      const todas = collectTextAnswers(secRows);
+      const curadas = textQuestionKeys(textRows as TextQuestion[], name, programa!);
+      const perguntasAbertas = locked ? todas.filter((p) => curadas.has(curadoriaKey(p.question))) : todas;
       return {
-        global: { averages: computeAverages(secRows), responseCount: countSubmissions(secRows) },
+        global: { averages: avg(secRows), responseCount: countSubmissions(secRows) },
         // Como no antigo: 1 gráfico por turma sempre; o Global só aparece com >1 turma (decide a UI).
         porTurma,
-        perguntasAbertas: collectTextAnswers(secRows),
+        perguntasAbertas,
+        perguntasAbertasOcultas: todas.filter((p) => !perguntasAbertas.includes(p)).map((p) => p.question),
       };
+    }
+
+    const rotulos: Record<string, string> = {};
+    for (const q of new Set(rows.map((r) => r.question))) {
+      const l = labels.get(q)?.label;
+      if (l) rotulos[q] = l;
     }
 
     const evaluationRows = rows.filter((r) => isSection(r.section, "evaluation"));
@@ -106,6 +137,13 @@ export async function GET(req: NextRequest) {
       assessment: buildSection("assessment"),
       evaluation: buildSection("evaluation"),
       participantesPorTurma,
+      curadoria: {
+        titulo: config?.titulo?.trim() || null,
+        subtitulo: config?.subtitulo?.trim() || null,
+        locked,
+        skipAssessmentCharts: config?.skip_assessment_charts ?? false,
+        rotulos,
+      },
     });
   } catch (e: unknown) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });

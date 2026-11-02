@@ -38,6 +38,7 @@ interface SecaoData {
   global: { averages: QuestionAverage[]; responseCount: number };
   porTurma: { turma: string; averages: QuestionAverage[]; responseCount: number }[];
   perguntasAbertas: { question: string; answers: string[] }[];
+  perguntasAbertasOcultas: string[]; // escondidas pela curadoria (programa locked)
 }
 
 interface TurmaInfo {
@@ -57,6 +58,13 @@ interface ReportData {
   assessment: SecaoData;
   evaluation: SecaoData;
   participantesPorTurma: { turma: string; participantes: Participante[]; mediaTurma: number | null }[];
+  curadoria: {
+    titulo: string | null;
+    subtitulo: string | null;
+    locked: boolean;
+    skipAssessmentCharts: boolean;
+    rotulos: Record<string, string>; // question → rótulo curto curado
+  };
 }
 
 // ── páginas do deck ────────────────────────────────────────────────────────────────────
@@ -80,7 +88,9 @@ function buildPages(d: ReportData): PageSpec[] {
   for (const sec of ["assessment", "evaluation"] as const) {
     const s = d[sec];
     pages.push({ id: `capa:${sec}`, kind: "capa", sec });
-    const turmasComDados = s.porTurma.filter((t) => t.averages.length > 0);
+    // skip_assessment_charts (curadoria): o programa não leva gráficos de assessment, como no antigo.
+    const semGraficos = sec === "assessment" && d.curadoria.skipAssessmentCharts;
+    const turmasComDados = semGraficos ? [] : s.porTurma.filter((t) => t.averages.length > 0);
     if (turmasComDados.length > 1) {
       pages.push({ id: `chart:${sec}:global`, kind: "chart", sec, titulo: "Global", averages: s.global.averages, responseCount: s.global.responseCount });
     }
@@ -256,12 +266,12 @@ function RelatorioConteudo() {
         .filter((a) => !cfg.excluidas.includes(a.question))
         .map((a) => ({
           question: a.question,
-          label: rotulosV[spec.sec][a.question] ?? a.question,
+          label: rotulosV[spec.sec][a.question] ?? data?.curadoria.rotulos[a.question] ?? a.question,
           media: a.media,
           cor: cfg.cores[a.question] ?? corBarra(a.media, spec.sec, cfg.orientacao),
         }));
     },
-    [chartSpecs, cfgOf, rotulosV],
+    [chartSpecs, cfgOf, rotulosV, data],
   );
 
   const chartExport = useCallback(
@@ -331,6 +341,7 @@ function RelatorioConteudo() {
 
   const scope = scopeTemporal(data.turmasInfo);
   const pendentes = data.turmasInfo.filter((t) => t.fonte === "pendente" || !t.formador);
+  const ocultas = [...data.assessment.perguntasAbertasOcultas, ...data.evaluation.perguntasAbertasOcultas];
 
   function renderPage(p: PageSpec): ReactNode {
     if (p.kind !== "texto" && apagadasV.has(p.id)) return null;
@@ -343,7 +354,7 @@ function RelatorioConteudo() {
       case "participantes":
         return (
           <PageRow key={p.id} toolbar={apagarBtn}>
-            <ParticipantTablePage pageId={p.id} turma={p.turma} participantes={p.participantes} />
+            <ParticipantTablePage pageId={p.id} turma={p.turma} participantes={p.participantes} rotulos={data!.curadoria.rotulos} />
           </PageRow>
         );
       case "hero":
@@ -355,7 +366,13 @@ function RelatorioConteudo() {
       case "banner":
         return (
           <PageRow key={p.id} toolbar={apagarBtn}>
-            <BannerPage pageId={p.id} titulo={data!.programa} subtitulo="" scope={scope} trainers={trainers(data!.turmasInfo)} />
+            <BannerPage
+              pageId={p.id}
+              titulo={data!.curadoria.titulo ?? data!.programa}
+              subtitulo={data!.curadoria.subtitulo ?? ""}
+              scope={scope}
+              trainers={trainers(data!.turmasInfo)}
+            />
           </PageRow>
         );
       case "capa":
@@ -438,6 +455,12 @@ function RelatorioConteudo() {
             <p className="text-xs text-gray-500">
               {data.turmas.join(", ")} · {data.responseCountGlobal} respostas
               {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
+              {ocultas.length > 0 && (
+                <span className="text-gray-400" title={ocultas.join("\n")}>
+                  {" "}
+                  · {ocultas.length} pergunta{ocultas.length > 1 ? "s" : ""} aberta{ocultas.length > 1 ? "s" : ""} fora da curadoria (passar o rato para ver)
+                </span>
+              )}
             </p>
           </div>
           <div className="flex gap-2 items-center flex-wrap">
@@ -571,7 +594,7 @@ function RelatorioConteudo() {
               <label key={a.question} className="block">
                 <span className="block text-[11px] text-gray-400 truncate" title={a.question}>{a.question}</span>
                 <input
-                  defaultValue={rotulos[painelSpec.sec][a.question] ?? a.question}
+                  defaultValue={rotulos[painelSpec.sec][a.question] ?? data.curadoria.rotulos[a.question] ?? a.question}
                   onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                   onBlur={(e) => {
                     const v = e.target.value.trim();
@@ -611,7 +634,7 @@ function RelatorioConteudo() {
                         setCfg(painel.pageId, { excluidas: e.target.checked ? excl.filter((q) => q !== a.question) : [...excl, a.question] })
                       }
                     />
-                    <span>{rotulos[painelSpec.sec][a.question] ?? a.question}</span>
+                    <span>{rotulos[painelSpec.sec][a.question] ?? data.curadoria.rotulos[a.question] ?? a.question}</span>
                   </label>
                 );
               })}
