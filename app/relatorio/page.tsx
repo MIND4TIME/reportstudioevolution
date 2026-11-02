@@ -30,7 +30,7 @@ import {
 import type { Participante, QuestionAverage } from "@/lib/report";
 import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Secao } from "@/lib/report-deck";
 import { exportDeckPdf, exportDeckPptx, type ChartExport } from "@/lib/export";
-import { EDITS_VAZIAS, recolherTextos, type ChartCfg, type ReportEdits, type TextoEditado } from "@/lib/report-edits";
+import { EDITS_VAZIAS, assinaturaEdits, recolherTextos, type ChartCfg, type ReportEdits, type TextoEditado } from "@/lib/report-edits";
 import { formatDateTimeLisbon } from "@/lib/dates";
 
 // ── dados da API ───────────────────────────────────────────────────────────────────────
@@ -216,6 +216,8 @@ function RelatorioConteudo() {
   const [versao, setVersao] = useState<{ createdAt: string; versoes: number } | null>(null);
   const [aGuardar, setAGuardar] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  // Assinatura da última versão gravada (ou do "sem edições") — evita versões repetidas.
+  const ultimaAssinatura = useRef(assinaturaEdits(EDITS_VAZIAS));
   const deckRef = useRef<HTMLDivElement>(null);
   const original = modo === "original";
 
@@ -235,6 +237,7 @@ function RelatorioConteudo() {
           setRotulos(e.rotulos);
           setTextosBase(e.textos);
           setVersao({ createdAt: ed.createdAt, versoes: ed.versoes });
+          ultimaAssinatura.current = assinaturaEdits(e);
         }
         setData(d);
       })
@@ -287,8 +290,11 @@ function RelatorioConteudo() {
   const apagar = (pageId: string) => setApagadas((s) => new Set(s).add(pageId));
 
   /** Nova versão em report_edits com o estado atual (textos lidos do DOM, só o que difere). */
-  async function guardar() {
-    if (!deckRef.current || original || !sigla || !programa) return;
+  /** Grava uma versão nova se houver alterações desde a última (devolve false se falhar).
+   * Chamado pelo botão "Guardar" e antes de cada export — o que se entrega fica sempre gravado
+   * (ADR 0002: não se guardam ficheiros, reexporta-se da última edição). */
+  async function guardar(): Promise<boolean> {
+    if (!deckRef.current || original || !sigla || !programa) return true;
     (document.activeElement as HTMLElement | null)?.blur();
     const edits: ReportEdits = {
       textos: recolherTextos(deckRef.current),
@@ -297,6 +303,11 @@ function RelatorioConteudo() {
       charts,
       rotulos,
     };
+    const assinatura = assinaturaEdits(edits);
+    if (assinatura === ultimaAssinatura.current) {
+      setAviso("Sem alterações desde a última versão gravada.");
+      return true;
+    }
     setAGuardar(true);
     try {
       const r = await fetch("/api/report/edits", {
@@ -305,11 +316,14 @@ function RelatorioConteudo() {
         body: JSON.stringify({ sigla, programa, turmas, edits }),
       }).then((res) => res.json());
       if (r.error) throw new Error(r.error);
+      ultimaAssinatura.current = assinatura;
       setVersao((v) => ({ createdAt: r.createdAt, versoes: (v?.versoes ?? 0) + 1 }));
       setAviso(await gravarFormador(edits.textos["banner:trainers"]));
+      return true;
     } catch (e) {
       console.error(e);
       setErro("Erro ao guardar as edições.");
+      return false;
     } finally {
       setAGuardar(false);
     }
@@ -346,6 +360,8 @@ function RelatorioConteudo() {
     (document.activeElement as HTMLElement | null)?.blur();
     setExportando(tipo);
     try {
+      // Exportar grava primeiro (só se houver alterações); no "Ver original" não há o que gravar.
+      if (!(await guardar())) return;
       const nome = nomeFicheiro(data.turmasInfo, tipo);
       if (tipo === "pdf") await exportDeckPdf(deckRef.current, nome);
       else await exportDeckPptx(deckRef.current, chartExport, nome);

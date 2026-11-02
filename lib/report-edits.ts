@@ -36,6 +36,18 @@ export function normalizarEdits(raw: unknown): ReportEdits {
   };
 }
 
+/** Assinatura estável das edições (chaves ordenadas — o jsonb do Postgres reordena chaves), para
+ * saber se há alterações desde a última versão gravada. */
+export function assinaturaEdits(e: ReportEdits): string {
+  const ordenar = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(ordenar)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, ordenar((v as Record<string, unknown>)[k])]))
+        : v;
+  return JSON.stringify(ordenar({ ...e, apagadas: [...e.apagadas].sort(), resumos: [...e.resumos].sort() }));
+}
+
 export function scopeKey(sigla: string, programa: string, turmas: string[]): string {
   return `${sigla}|${programa}|${[...turmas].sort().join(",")}`;
 }
