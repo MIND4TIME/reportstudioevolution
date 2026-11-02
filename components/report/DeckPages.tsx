@@ -2,13 +2,16 @@
 
 // Páginas 16:9 do relatório — uma componente por tipo de página do report.html antigo.
 // Os textos são editáveis em ecrã (contentEditable, como o antigo); o export lê o DOM, por
-// isso o que se edita é o que sai no PDF/PPTX. Estilos em app/relatorio/deck.css.
+// isso o que se edita é o que sai no PDF/PPTX. Cada campo editável tem data-edit-key estável
+// e data-edit-default (o gerado) — é assim que as edições se gravam/restauram (ADR 0002).
+// Estilos em app/relatorio/deck.css.
 
 /* eslint-disable @next/next/no-img-element -- html2canvas precisa de <img> simples */
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import DeckChart, { type DeckBar } from "./DeckChart";
 import type { Participante } from "@/lib/report";
+import type { TextoEditado } from "@/lib/report-edits";
 import { SECAO_BG, SECAO_CAPA, shortEvalHeader, participantColumns, mediaColuna, type Orientacao } from "@/lib/report-deck";
 
 const LOGO_BRANCO = "/report/logo-branco.png";
@@ -16,7 +19,35 @@ const LOGO_VERDE = "/report/logo-verde.png";
 const HOURGLASS = "/report/hourglass-bg.png";
 const TEXT_BOX_MAX_HEIGHT = 360;
 
-const editable = { contentEditable: true, suppressContentEditableWarning: true, spellCheck: true } as const;
+// ── edição: valores gravados + se o deck está editável ("Ver original" = só leitura) ─────
+interface DeckEditState {
+  textos: Record<string, TextoEditado>;
+  editavel: boolean;
+}
+export const DeckEditContext = createContext<DeckEditState>({ textos: {}, editavel: true });
+
+function useCampo<T extends TextoEditado>(key: string, def: T) {
+  const { textos, editavel } = useContext(DeckEditContext);
+  const valor = (textos[key] as T | undefined) ?? def;
+  const props = {
+    contentEditable: editavel,
+    suppressContentEditableWarning: true,
+    spellCheck: true,
+    "data-edit-key": key,
+    "data-edit-default": JSON.stringify(def),
+  } as const;
+  return { valor, props };
+}
+
+/** Texto editável numa linha (título, subtítulo, …). */
+function Campo({ k, def, as: Tag = "div", className }: { k: string; def: string; as?: "div" | "span" | "h1"; className?: string }) {
+  const { valor, props } = useCampo(k, def);
+  return (
+    <Tag className={className} {...props}>
+      {valor}
+    </Tag>
+  );
+}
 
 /** Enter numa lista editável cria um novo ponto (como o antigo). */
 function novaLinhaNaLista(e: KeyboardEvent<HTMLUListElement>) {
@@ -25,20 +56,28 @@ function novaLinhaNaLista(e: KeyboardEvent<HTMLUListElement>) {
   document.execCommand("insertHTML", false, "<li><br></li>");
 }
 
-function PageHeader({ titulo }: { titulo: string }) {
+function ListaEditavel({ k, def }: { k: string; def: string[] }) {
+  const { valor, props } = useCampo(k, def);
+  const itens = valor.length ? valor : [""];
+  return (
+    <ul className="answer-list" {...props} onKeyDown={novaLinhaNaLista}>
+      {itens.map((a, i) => (
+        <li key={i}>{a}</li>
+      ))}
+    </ul>
+  );
+}
+
+function PageHeader({ pageId, titulo }: { pageId: string; titulo: string }) {
   return (
     <div className="header">
       <img src={LOGO_BRANCO} alt="" />
-      <div className="section-title" {...editable}>
-        {titulo}
-      </div>
+      <Campo k={`${pageId}:header`} def={titulo} className="section-title" />
     </div>
   );
 }
 
-type PageProps = { pageId: string; kind: string; children: ReactNode; className?: string };
-
-function Page({ pageId, kind, children, className }: PageProps) {
+function Page({ pageId, kind, children, className }: { pageId: string; kind: string; children: ReactNode; className?: string }) {
   return (
     <div className={`page ${className ?? ""}`} data-page-id={pageId} data-kind={kind}>
       {children}
@@ -53,10 +92,8 @@ export function HeroPage({ pageId, subtitulo }: { pageId: string; subtitulo: str
       <div className="hero">
         <img className="report-logo-top" src={LOGO_BRANCO} alt="" />
         <div className="hero-content">
-          <h1 {...editable}>TRAINING REPORT</h1>
-          <div className="subtitle" {...editable}>
-            {subtitulo}
-          </div>
+          <Campo k={`${pageId}:title`} def="TRAINING REPORT" as="h1" />
+          <Campo k={`${pageId}:subtitle`} def={subtitulo} className="subtitle" />
         </div>
         <div className="site-footer-link">www.mind4time.com</div>
       </div>
@@ -65,26 +102,21 @@ export function HeroPage({ pageId, subtitulo }: { pageId: string; subtitulo: str
 }
 
 export function BannerPage(props: { pageId: string; titulo: string; subtitulo: string; scope: string; trainers: string }) {
+  const id = props.pageId;
   return (
-    <Page pageId={props.pageId} kind="banner">
+    <Page pageId={id} kind="banner">
       <div className="banner">
         <img className="report-logo-top" src={LOGO_VERDE} alt="" />
         <div className="banner-left">
-          <div className="banner-super" {...editable}>
-            CORPORATE TRAINING
-          </div>
-          <h1 className="banner-title" {...editable}>
-            {props.titulo}
-          </h1>
-          <div className="banner-subtitle" {...editable}>
-            {props.subtitulo}
-          </div>
+          <Campo k={`${id}:super`} def="CORPORATE TRAINING" className="banner-super" />
+          <Campo k={`${id}:title`} def={props.titulo} as="h1" className="banner-title" />
+          <Campo k={`${id}:subtitle`} def={props.subtitulo} className="banner-subtitle" />
           <div className="banner-details">
             <div>
-              <strong>Scope Temporal:</strong> <span {...editable}>{props.scope}</span>
+              <strong>Scope Temporal:</strong> <Campo k={`${id}:scope`} def={props.scope} as="span" />
             </div>
             <div>
-              <strong>Trainers:</strong> <span {...editable}>{props.trainers}</span>
+              <strong>Trainers:</strong> <Campo k={`${id}:trainers`} def={props.trainers} as="span" />
             </div>
           </div>
         </div>
@@ -100,9 +132,7 @@ export function CapaSecaoPage({ pageId, sec }: { pageId: string; sec: "assessmen
       <div className="hero">
         <img className="report-logo-top" src={LOGO_BRANCO} alt="" />
         <div className="hero-content">
-          <h1 className="section" {...editable}>
-            {SECAO_CAPA[sec]}
-          </h1>
+          <Campo k={`${pageId}:title`} def={SECAO_CAPA[sec]} as="h1" className="section" />
         </div>
       </div>
     </Page>
@@ -129,15 +159,13 @@ export function ChartPage(props: {
   orientacao: Orientacao;
   barWidth: number;
   responseCount: number;
-  onBarClick: (question: string) => void;
+  onBarClick?: (question: string) => void;
 }) {
   return (
     <Page pageId={props.pageId} kind="chart">
-      <PageHeader titulo={props.header} />
+      <PageHeader pageId={props.pageId} titulo={props.header} />
       <div className="content chart-page">
-        <div className="chart-title" {...editable}>
-          {props.titulo}
-        </div>
+        <Campo k={`${props.pageId}:title`} def={props.titulo} className="chart-title" />
         <DeckChart data={props.bars} orientacao={props.orientacao} barWidth={props.barWidth} width={920} height={370} onBarClick={props.onBarClick} />
         <div className="chart-responses">
           NÚMERO DE RESPOSTAS: <strong>{props.responseCount}</strong>
@@ -153,12 +181,10 @@ export function ParticipantTablePage({ pageId, turma, participantes }: { pageId:
   const mediaGlobal = medias.length ? (medias.reduce((a, b) => a + b, 0) / medias.length).toFixed(1) : "—";
   return (
     <Page pageId={pageId} kind="participantes">
-      <PageHeader titulo="Avaliação" />
+      <PageHeader pageId={pageId} titulo="Avaliação" />
       <div className="content">
         <div className="eval-table-wrap">
-          <div className="eval-table-title" {...editable}>
-            Avaliações Individuais{turma ? ` — ${turma}` : ""}
-          </div>
+          <Campo k={`${pageId}:title`} def={`Avaliações Individuais${turma ? ` — ${turma}` : ""}`} className="eval-table-title" />
           <table className="eval-table">
             <thead>
               <tr>
@@ -202,19 +228,11 @@ export function ParticipantTablePage({ pageId, turma, participantes }: { pageId:
 export function TextPage({ pageId, header, titulo, answers }: { pageId: string; header: string; titulo: string | null; answers: string[] }) {
   return (
     <Page pageId={pageId} kind="texto" className="text-page">
-      <PageHeader titulo={header} />
+      <PageHeader pageId={pageId} titulo={header} />
       <div className="content text-content">
         <div className="text-question">
-          {titulo !== null && (
-            <div className="text-question-title" {...editable}>
-              {titulo}
-            </div>
-          )}
-          <ul className="answer-list" {...editable} onKeyDown={novaLinhaNaLista}>
-            {answers.map((a, i) => (
-              <li key={i}>{a}</li>
-            ))}
-          </ul>
+          {titulo !== null && <Campo k={`${pageId}:title`} def={titulo} className="text-question-title" />}
+          <ListaEditavel k={`${pageId}:answers`} def={answers} />
         </div>
       </div>
     </Page>
@@ -224,15 +242,11 @@ export function TextPage({ pageId, header, titulo, answers }: { pageId: string; 
 export function SummaryPage({ pageId, header, question }: { pageId: string; header: string; question: string }) {
   return (
     <Page pageId={pageId} kind="texto" className="text-page">
-      <PageHeader titulo={header} />
+      <PageHeader pageId={pageId} titulo={header} />
       <div className="content text-content">
         <div className="text-question">
-          <div className="text-question-title" {...editable}>
-            {question} (RESUMO)
-          </div>
-          <ul className="answer-list" {...editable} onKeyDown={novaLinhaNaLista}>
-            <li />
-          </ul>
+          <Campo k={`${pageId}:title`} def={`${question} (RESUMO)`} className="text-question-title" />
+          <ListaEditavel k={`${pageId}:answers`} def={[]} />
         </div>
       </div>
     </Page>

@@ -6,9 +6,10 @@
 //   turma, perguntas abertas paginadas → end page.
 // Edição: texto (contentEditable), apagar página, Resumo, cor por barra, rótulos, perguntas
 // do gráfico, orientação (evaluation) e largura das barras.
-// As edições vivem em memória (como no antigo); gravação versionada em report_edits = ADR 0002.
+// Edições gravadas em report_edits (ADR 0002): abre na versão mais recente; "Guardar" cria uma
+// versão nova; "Ver original" mostra o relatório só a partir dos dados (só leitura).
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Modal from "@/components/Modal";
@@ -24,10 +25,13 @@ import {
   TextPage,
   SummaryPage,
   usePaginacao,
+  DeckEditContext,
 } from "@/components/report/DeckPages";
 import type { Participante, QuestionAverage } from "@/lib/report";
-import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Secao, type Orientacao } from "@/lib/report-deck";
+import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Secao } from "@/lib/report-deck";
 import { exportDeckPdf, exportDeckPptx, type ChartExport } from "@/lib/export";
+import { EDITS_VAZIAS, recolherTextos, type ChartCfg, type ReportEdits, type TextoEditado } from "@/lib/report-edits";
+import { formatDateTimeLisbon } from "@/lib/dates";
 
 // ── dados da API ───────────────────────────────────────────────────────────────────────
 interface SecaoData {
@@ -92,12 +96,7 @@ function buildPages(d: ReportData): PageSpec[] {
 }
 
 // ── estado de edição dos gráficos ──────────────────────────────────────────────────────
-interface ChartCfg {
-  orientacao: Orientacao;
-  barWidth: number;
-  excluidas: string[];
-  cores: Record<string, string>; // question → cor escolhida à mão
-}
+const EDITS_VAZIAS_SET: ReadonlySet<string> = new Set();
 
 function cfgDefault(sec: Secao): ChartCfg {
   return sec === "evaluation"
@@ -132,10 +131,11 @@ function Btn({ children, onClick, tone = "default" }: { children: ReactNode; onC
 }
 
 function PageRow({ children, toolbar }: { children: ReactNode; toolbar: ReactNode }) {
+  const { editavel } = useContext(DeckEditContext); // "Ver original" = só leitura, sem botões
   return (
     <div className="flex items-start gap-3">
       <div className="shadow-md">{children}</div>
-      <div className="w-36 flex flex-col gap-1.5 sticky top-4">{toolbar}</div>
+      <div className="w-36 flex flex-col gap-1.5 sticky top-4">{editavel && toolbar}</div>
     </div>
   );
 }
@@ -143,7 +143,7 @@ function PageRow({ children, toolbar }: { children: ReactNode; toolbar: ReactNod
 /** Pergunta aberta: pagina por altura real e põe cada página na sua linha (com Resumo antes). */
 function TextoRows(props: {
   spec: Extract<PageSpec, { kind: "texto" }>;
-  apagadas: Set<string>;
+  apagadas: ReadonlySet<string>;
   temResumo: boolean;
   onApagar: (pageId: string) => void;
   onResumo: () => void;
@@ -200,15 +200,33 @@ function RelatorioConteudo() {
   const [charts, setCharts] = useState<Record<string, ChartCfg>>({});
   const [rotulos, setRotulos] = useState<Record<Secao, Record<string, string>>>({ assessment: {}, evaluation: {} });
   const [painel, setPainel] = useState<Painel | null>(null);
+  // Textos editados que o deck usa ao montar (versão carregada, ou rascunho ao voltar do original).
+  const [textosBase, setTextosBase] = useState<Record<string, TextoEditado>>({});
+  const [modo, setModo] = useState<"editado" | "original">("editado");
+  const [versao, setVersao] = useState<{ createdAt: string; versoes: number } | null>(null);
+  const [aGuardar, setAGuardar] = useState(false);
   const deckRef = useRef<HTMLDivElement>(null);
+  const original = modo === "original";
 
   useEffect(() => {
     if (!sigla || !programa) return;
     const qs = new URLSearchParams({ sigla, programa });
     turmas.forEach((t) => qs.append("turma", t));
-    fetch(`/api/report/data?${qs.toString()}`)
-      .then((r) => r.json())
-      .then((d) => (d.error ? setErro(d.error) : setData(d)))
+    Promise.all([fetch(`/api/report/data?${qs}`).then((r) => r.json()), fetch(`/api/report/edits?${qs}`).then((r) => r.json())])
+      .then(([d, ed]) => {
+        if (d.error) return setErro(d.error);
+        if (ed?.error) return setErro(ed.error);
+        if (ed) {
+          const e = ed.edits as ReportEdits;
+          setApagadas(new Set(e.apagadas));
+          setResumos(new Set(e.resumos));
+          setCharts(e.charts);
+          setRotulos(e.rotulos);
+          setTextosBase(e.textos);
+          setVersao({ createdAt: ed.createdAt, versoes: ed.versoes });
+        }
+        setData(d);
+      })
       .catch(() => setErro("Erro ao carregar o relatório."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sigla, programa, turmas.join(",")]);
@@ -220,7 +238,13 @@ function RelatorioConteudo() {
     return m;
   }, [pages]);
 
-  const cfgOf = useCallback((pageId: string): ChartCfg => charts[pageId] ?? cfgDefault(chartSpecs.get(pageId)?.sec ?? "assessment"), [charts, chartSpecs]);
+  // "Ver original" = relatório só a partir dos dados: ignora todas as edições.
+  const apagadasV = original ? EDITS_VAZIAS_SET : apagadas;
+  const resumosV = original ? EDITS_VAZIAS_SET : resumos;
+  const rotulosV = original ? EDITS_VAZIAS.rotulos : rotulos;
+  const chartsV = original ? EDITS_VAZIAS.charts : charts;
+
+  const cfgOf = useCallback((pageId: string): ChartCfg => chartsV[pageId] ?? cfgDefault(chartSpecs.get(pageId)?.sec ?? "assessment"), [chartsV, chartSpecs]);
   const setCfg = (pageId: string, patch: Partial<ChartCfg>) => setCharts((c) => ({ ...c, [pageId]: { ...cfgOf(pageId), ...patch } }));
 
   const barsOf = useCallback(
@@ -232,12 +256,12 @@ function RelatorioConteudo() {
         .filter((a) => !cfg.excluidas.includes(a.question))
         .map((a) => ({
           question: a.question,
-          label: rotulos[spec.sec][a.question] ?? a.question,
+          label: rotulosV[spec.sec][a.question] ?? a.question,
           media: a.media,
           cor: cfg.cores[a.question] ?? corBarra(a.media, spec.sec, cfg.orientacao),
         }));
     },
-    [chartSpecs, cfgOf, rotulos],
+    [chartSpecs, cfgOf, rotulosV],
   );
 
   const chartExport = useCallback(
@@ -250,6 +274,40 @@ function RelatorioConteudo() {
   );
 
   const apagar = (pageId: string) => setApagadas((s) => new Set(s).add(pageId));
+
+  /** Nova versão em report_edits com o estado atual (textos lidos do DOM, só o que difere). */
+  async function guardar() {
+    if (!deckRef.current || original || !sigla || !programa) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    const edits: ReportEdits = {
+      textos: recolherTextos(deckRef.current),
+      apagadas: [...apagadas],
+      resumos: [...resumos],
+      charts,
+      rotulos,
+    };
+    setAGuardar(true);
+    try {
+      const r = await fetch("/api/report/edits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sigla, programa, turmas, edits }),
+      }).then((res) => res.json());
+      if (r.error) throw new Error(r.error);
+      setVersao((v) => ({ createdAt: r.createdAt, versoes: (v?.versoes ?? 0) + 1 }));
+    } catch (e) {
+      console.error(e);
+      setErro("Erro ao guardar as edições.");
+    } finally {
+      setAGuardar(false);
+    }
+  }
+
+  /** Alterna para o original e volta sem perder o que não foi guardado (rascunho dos textos). */
+  function alternarOriginal() {
+    if (!original && deckRef.current) setTextosBase(recolherTextos(deckRef.current));
+    setModo(original ? "editado" : "original");
+  }
 
   async function handleExport(tipo: "pdf" | "pptx") {
     if (!data || !deckRef.current) return;
@@ -275,7 +333,7 @@ function RelatorioConteudo() {
   const pendentes = data.turmasInfo.filter((t) => t.fonte === "pendente" || !t.formador);
 
   function renderPage(p: PageSpec): ReactNode {
-    if (p.kind !== "texto" && apagadas.has(p.id)) return null;
+    if (p.kind !== "texto" && apagadasV.has(p.id)) return null;
     const apagarBtn = (
       <Btn tone="danger" onClick={() => setPainel({ tipo: "apagar", pageId: p.id })}>
         Apagar
@@ -334,7 +392,7 @@ function RelatorioConteudo() {
               orientacao={cfg.orientacao}
               barWidth={cfg.barWidth}
               responseCount={p.responseCount}
-              onBarClick={(question) => setPainel({ tipo: "cor", pageId: p.id, question })}
+              onBarClick={original ? undefined : (question) => setPainel({ tipo: "cor", pageId: p.id, question })}
             />
           </PageRow>
         );
@@ -344,8 +402,8 @@ function RelatorioConteudo() {
           <TextoRows
             key={p.id}
             spec={p}
-            apagadas={apagadas}
-            temResumo={resumos.has(p.id)}
+            apagadas={apagadasV}
+            temResumo={resumosV.has(p.id)}
             onApagar={(pageId) => setPainel({ tipo: "apagar", pageId })}
             onResumo={() =>
               setResumos((s) => {
@@ -382,8 +440,28 @@ function RelatorioConteudo() {
               {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
             </p>
           </div>
-          <div className="flex gap-2 items-center">
-            {apagadas.size > 0 && (
+          <div className="flex gap-2 items-center flex-wrap">
+            <span className="text-xs text-gray-400">
+              {original
+                ? "A ver o original (sem edições)"
+                : versao
+                  ? `Versão de ${formatDateTimeLisbon(versao.createdAt)} · ${versao.versoes} ${versao.versoes === 1 ? "versão" : "versões"}`
+                  : "Sem edições guardadas"}
+            </span>
+            <button onClick={alternarOriginal} className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition">
+              {original ? "Voltar às edições" : "Ver original"}
+            </button>
+            {!original && (
+              <button
+                onClick={guardar}
+                disabled={aGuardar}
+                className="px-3 py-1.5 rounded-lg border text-sm font-medium transition hover:bg-gray-50 disabled:opacity-50"
+                style={{ borderColor: BRAND.teal, color: BRAND.teal }}
+              >
+                {aGuardar ? "A guardar…" : "Guardar"}
+              </button>
+            )}
+            {!original && apagadas.size > 0 && (
               <button onClick={() => setApagadas(new Set())} className="text-xs text-gray-500 hover:text-gray-700 underline">
                 Repor {apagadas.size} página{apagadas.size > 1 ? "s" : ""} apagada{apagadas.size > 1 ? "s" : ""}
               </button>
@@ -407,9 +485,12 @@ function RelatorioConteudo() {
         </div>
       </header>
 
-      <div ref={deckRef} className="rs-deck relative flex flex-col items-center gap-6 pb-16">
-        {pages.map(renderPage)}
-      </div>
+      {/* key=modo: remonta o deck ao alternar, para os campos editáveis lerem os valores certos */}
+      <DeckEditContext.Provider value={{ textos: original ? {} : textosBase, editavel: !original }}>
+        <div key={modo} ref={deckRef} className="rs-deck relative flex flex-col items-center gap-6 pb-16">
+          {pages.map(renderPage)}
+        </div>
+      </DeckEditContext.Provider>
 
       {/* Apagar página */}
       <Modal
