@@ -1,0 +1,67 @@
+/* Páginas 16:9 do relatório — portado do report.html do m4t-op (mesmas medidas e cores).
+   Tudo sob .rs-deck para não colidir com o resto da app. Cores = lib/brand.ts → REPORT. */
+
+.rs-deck { font-family: var(--font-roboto), Roboto, sans-serif; }
+
+.rs-deck .page { position: relative; width: 960px; height: 540px; background: #fff; overflow: hidden; box-sizing: border-box; flex-shrink: 0; }
+.rs-deck .header {
+  position: absolute; left: 0; right: 0; top: 0; height: 50px; display: flex; justify-content: space-between; align-items: center;
+  padding: 0 30px; background: #349ca1; z-index: 10; font-weight: bold;
+}
+.rs-deck .header img { height: 60px; }
+.rs-deck .header .section-title { text-transform: uppercase; color: #fff; letter-spacing: 0.05em; font-size: 1rem; }
+.rs-deck .page > .content { position: absolute; top: 60px; bottom: 30px; left: 0; right: 0; box-sizing: border-box; }
+
+/* Capa / capas de secção / end page */
+.rs-deck .page.hero { background-color: #0f2a2e; }
+.rs-deck .page.hero .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.rs-deck .page.hero .hero { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; z-index: 2; padding: 60px 30px; }
+.rs-deck .report-logo-top { display: block; max-height: 100px; max-width: 240px; object-fit: contain; margin: -20px auto 60px auto; position: relative; z-index: 2; }
+.rs-deck .hero-content { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -30%); z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; color: #fff; }
+.rs-deck .hero-content h1 { font-size: 2.8rem; margin: 0; font-weight: 700; letter-spacing: 0.02em; }
+.rs-deck .hero-content h1.section { font-size: 2.5rem; letter-spacing: 0.05em; white-space: nowrap; }
+.rs-deck .hero-content .subtitle { font-size: 1.2rem; margin-top: 10px; opacity: 0.9; }
+.rs-deck .site-footer-link { position: absolute; bottom: 30px; left: 0; width: 100%; text-align: center; font-size: 1.2rem; color: #fff; opacity: 0.85; z-index: 2; }
+.rs-deck .end-hero { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 2; }
+.rs-deck .end-hero .report-logo-top { margin: 0 0 20px 0; }
+.rs-deck .end-hero .end-text { font-size: 1.2rem; color: #fff; text-align: center; margin-top: 10px; }
+
+/* Banner do programa */
+.rs-deck .banner { position: absolute; inset: 60px 0 30px 0; padding-top: 20px; display: flex; flex-direction: column; align-items: center; }
+.rs-deck .banner .report-logo-top { margin-top: -60px; margin-bottom: 60px; }
+.rs-deck .banner-left { display: flex; flex-direction: column; align-items: flex-start; max-width: 700px; text-align: left; margin-top: -20px; }
+.rs-deck .banner-super { font-size: 1rem; letter-spacing: 0.05em; margin-bottom: 10px; text-transform: uppercase; color: #444; }
+.rs-deck .banner-title { font-size: 3rem; font-weight: 700; color: #27828c; margin: 0; letter-spacing: 0.1em; }
+.rs-deck .banner-subtitle { font-size: 1.2rem; color: #333; margin-top: 10px; margin-bottom: 50px; min-height: 1.2em; }
+.rs-deck .banner-details { font-size: 1rem; line-height: 1.6; color: #000; }
+.rs-deck .banner-details strong { font-weight: 700; }
+
+/* Gráficos */
+.rs-deck .chart-page { display: flex; flex-direction: column; align-items: center; }
+.rs-deck .chart-title { font-size: 20px; font-weight: 700; color: #000; text-align: center; margin-top: 8px; }
+.rs-deck .chart-responses { text-align: center; font-size: 0.95rem; margin-top: auto; padding-bottom: 6px; }
+.rs-deck .chart-responses strong { font-weight: 700; }
+.rs-deck .recharts-bar-rectangle { cursor: pointer; }
+
+/* Perguntas abertas */
+.rs-deck .text-content { display: flex; align-items: flex-start; justify-content: center; padding: 20px; }
+.rs-deck .text-question { width: 720px; height: 360px; overflow: hidden; margin: 30px auto 0 auto; padding-right: 8px; box-sizing: border-box; background: #fff; }
+.rs-deck .text-question-title { font-size: 1.2rem; margin-bottom: 10px; color: #349ca1; }
+.rs-deck .text-question ul { padding-left: 16px; margin: 0; font-size: 0.75rem; line-height: 1.6; list-style: disc; }
+.rs-deck .text-question li { margin-bottom: 8px; }
+
+/* Tabela de avaliações individuais */
+.rs-deck .eval-table-wrap { position: absolute; inset: 0; padding: 14px 26px; display: flex; flex-direction: column; overflow: hidden; }
+.rs-deck .eval-table-title { text-align: center; font-size: 1.15rem; font-weight: 700; color: #27828c; margin: 2px 0 12px; letter-spacing: 0.02em; }
+.rs-deck .eval-table { border-collapse: collapse; width: 100%; font-size: 12px; color: #222; }
+.rs-deck .eval-table th, .rs-deck .eval-table td { border: 1px solid #cfe0e1; padding: 4px 6px; text-align: center; }
+.rs-deck .eval-table thead th { background: #27828c; color: #fff; font-weight: 600; }
+.rs-deck .eval-table .participant { text-align: left; white-space: nowrap; }
+.rs-deck .eval-table tbody tr:nth-child(even) td { background: #f3f9f9; }
+.rs-deck .eval-table .avg-col { font-weight: 700; background: #eaf5f5; }
+.rs-deck .eval-table thead th.avg-col { background: #27828c; }
+.rs-deck .eval-table tfoot td { font-weight: 700; background: #dff0f0; color: #1c6b70; }
+
+/* Edição em ecrã */
+.rs-deck [contenteditable="true"]:hover { outline: 1px dashed rgba(39, 130, 140, 0.5); outline-offset: 2px; }
+.rs-deck [contenteditable="true"]:focus { outline: 2px solid rgba(39, 130, 140, 0.7); outline-offset: 2px; }

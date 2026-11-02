@@ -136,6 +136,7 @@ export function collectTextAnswers(rows: RespostaRow[]): { question: string; ans
     const text = r.answerText?.trim();
     if (!text || r.answerValue !== null) continue;
     if (NOME_QUESTION_RE.test(r.question)) continue; // nome já aparece na tabela de participantes
+    if (/^\s*submission id\s*$/i.test(r.question)) continue; // metadado do Tally, não é resposta
     if (!byQuestion.has(r.question)) {
       byQuestion.set(r.question, []);
       order.push(r.question);

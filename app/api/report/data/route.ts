@@ -60,7 +60,8 @@ export async function GET(req: NextRequest) {
       }));
       return {
         global: { averages: computeAverages(secRows), responseCount: countSubmissions(secRows) },
-        porTurma: secRows.length > 0 && turmasNoScope.length > 1 ? porTurma : [],
+        // Como no antigo: 1 gráfico por turma sempre; o Global só aparece com >1 turma (decide a UI).
+        porTurma,
         perguntasAbertas: collectTextAnswers(secRows),
       };
     }

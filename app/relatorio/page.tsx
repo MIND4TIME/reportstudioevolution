@@ -1,28 +1,39 @@
 "use client";
 
-// Relatório — mesmo conteúdo do m4t-op (secções assessment/evaluation, gráficos global +
-// por turma, tabela de avaliações individuais, perguntas abertas, export PDF/PPTX),
-// rendering livre (Q2 do mapa). Export é funcionalidade do relatório, não um extra.
+// Relatório — deck de páginas 16:9 com a mesma ordem, conteúdo e edição em ecrã do
+// report.html do m4t-op (output-inventory §1.2 e §6):
+//   tabelas individuais → capa → banner → por secção: capa, Global (>1 turma), 1 gráfico por
+//   turma, perguntas abertas paginadas → end page.
+// Edição: texto (contentEditable), apagar página, Resumo, cor por barra, rótulos, perguntas
+// do gráfico, orientação (evaluation) e largura das barras.
+// As edições vivem em memória (como no antigo); gravação versionada em report_edits = ADR 0002.
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { BRAND } from "@/lib/brand";
-import QuestionBarChart from "@/components/QuestionBarChart";
-import type { QuestionAverage } from "@/lib/report";
-import { exportReportPdf, exportReportPptx } from "@/lib/export";
+import Modal from "@/components/Modal";
+import { BRAND, REPORT_PICKER } from "@/lib/brand";
+import type { DeckBar } from "@/components/report/DeckChart";
+import {
+  HeroPage,
+  BannerPage,
+  CapaSecaoPage,
+  EndPage,
+  ChartPage,
+  ParticipantTablePage,
+  TextPage,
+  SummaryPage,
+  usePaginacao,
+} from "@/components/report/DeckPages";
+import type { Participante, QuestionAverage } from "@/lib/report";
+import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Secao, type Orientacao } from "@/lib/report-deck";
+import { exportDeckPdf, exportDeckPptx, type ChartExport } from "@/lib/export";
 
-interface Secao {
+// ── dados da API ───────────────────────────────────────────────────────────────────────
+interface SecaoData {
   global: { averages: QuestionAverage[]; responseCount: number };
   porTurma: { turma: string; averages: QuestionAverage[]; responseCount: number }[];
   perguntasAbertas: { question: string; answers: string[] }[];
-}
-
-interface Participante {
-  submissionId: string;
-  nome: string;
-  respostas: { question: string; value: number }[];
-  media: number | null;
 }
 
 interface TurmaInfo {
@@ -39,112 +50,142 @@ interface ReportData {
   turmas: string[];
   turmasInfo: TurmaInfo[];
   responseCountGlobal: number;
-  assessment: Secao;
-  evaluation: Secao;
+  assessment: SecaoData;
+  evaluation: SecaoData;
   participantesPorTurma: { turma: string; participantes: Participante[]; mediaTurma: number | null }[];
 }
 
-function fmtPeriodo(t: TurmaInfo): string {
-  if (t.fonte === "pendente") return "por confirmar";
-  const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("pt-PT", { month: "short", year: "2-digit" }) : null);
-  const ini = fmt(t.sessaoInicio);
-  const fim = fmt(t.sessaoFim);
-  const periodo = ini && fim ? (ini === fim ? ini : `${ini} – ${fim}`) : null;
-  const formador = t.formador ?? "por confirmar";
-  return periodo ? `${formador} · ${periodo}` : formador;
+// ── páginas do deck ────────────────────────────────────────────────────────────────────
+type PageSpec =
+  | { id: string; kind: "participantes"; turma: string; participantes: Participante[] }
+  | { id: string; kind: "hero" }
+  | { id: string; kind: "banner" }
+  | { id: string; kind: "capa"; sec: Secao }
+  | { id: string; kind: "chart"; sec: Secao; titulo: string; averages: QuestionAverage[]; responseCount: number }
+  | { id: string; kind: "texto"; sec: Secao; question: string; answers: string[] }
+  | { id: string; kind: "end" };
+
+function buildPages(d: ReportData): PageSpec[] {
+  const pages: PageSpec[] = [];
+  for (const g of d.participantesPorTurma) {
+    if (g.participantes.some((p) => p.respostas.length > 0)) {
+      pages.push({ id: `part:${g.turma}`, kind: "participantes", turma: g.turma, participantes: g.participantes.filter((p) => p.respostas.length > 0) });
+    }
+  }
+  pages.push({ id: "hero", kind: "hero" }, { id: "banner", kind: "banner" });
+  for (const sec of ["assessment", "evaluation"] as const) {
+    const s = d[sec];
+    pages.push({ id: `capa:${sec}`, kind: "capa", sec });
+    const turmasComDados = s.porTurma.filter((t) => t.averages.length > 0);
+    if (turmasComDados.length > 1) {
+      pages.push({ id: `chart:${sec}:global`, kind: "chart", sec, titulo: "Global", averages: s.global.averages, responseCount: s.global.responseCount });
+    }
+    for (const t of turmasComDados) {
+      pages.push({ id: `chart:${sec}:${t.turma}`, kind: "chart", sec, titulo: t.turma, averages: t.averages, responseCount: t.responseCount });
+    }
+    for (const p of s.perguntasAbertas) {
+      pages.push({ id: `texto:${sec}:${p.question}`, kind: "texto", sec, question: p.question, answers: p.answers });
+    }
+  }
+  pages.push({ id: "end", kind: "end" });
+  return pages;
 }
 
-function TurmasInfoLine({ turmasInfo }: { turmasInfo: TurmaInfo[] }) {
-  if (turmasInfo.length === 0) return null;
+// ── estado de edição dos gráficos ──────────────────────────────────────────────────────
+interface ChartCfg {
+  orientacao: Orientacao;
+  barWidth: number;
+  excluidas: string[];
+  cores: Record<string, string>; // question → cor escolhida à mão
+}
+
+function cfgDefault(sec: Secao): ChartCfg {
+  return sec === "evaluation"
+    ? { orientacao: "horizontal", barWidth: 35, excluidas: [], cores: {} }
+    : { orientacao: "vertical", barWidth: 30, excluidas: [], cores: {} };
+}
+
+type Painel =
+  | { tipo: "apagar"; pageId: string }
+  | { tipo: "cor"; pageId: string; question: string }
+  | { tipo: "rotulos"; pageId: string }
+  | { tipo: "perguntas"; pageId: string }
+  | { tipo: "largura"; pageId: string };
+
+// ── UI auxiliar ────────────────────────────────────────────────────────────────────────
+function Btn({ children, onClick, tone = "default" }: { children: ReactNode; onClick: () => void; tone?: "default" | "danger" | "primary" }) {
+  const cls =
+    tone === "danger"
+      ? "bg-red-50 text-red-600 border-red-200 hover:bg-red-100"
+      : tone === "primary"
+        ? "text-white border-transparent hover:opacity-90"
+        : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50";
   return (
-    <ul className="text-xs text-gray-500 mt-2 space-y-0.5">
-      {turmasInfo.map((t) => (
-        <li key={t.turma} className={t.fonte === "pendente" ? "text-amber-600" : undefined}>
-          <span className="font-medium text-gray-600">{t.turma}</span> — {fmtPeriodo(t)}
-        </li>
-      ))}
-    </ul>
+    <button
+      onClick={onClick}
+      className={`w-full text-left px-2.5 py-1.5 rounded-md border text-xs font-medium transition ${cls}`}
+      style={tone === "primary" ? { background: BRAND.teal } : undefined}
+    >
+      {children}
+    </button>
   );
 }
 
-function SectionBlock({ titulo, secao }: { titulo: string; secao: Secao }) {
-  if (secao.global.responseCount === 0 && secao.global.averages.length === 0) return null;
+function PageRow({ children, toolbar }: { children: ReactNode; toolbar: ReactNode }) {
   return (
-    <section className="space-y-6">
-      <div className="flex items-center gap-3">
-        <h2 className="text-lg font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>{titulo}</h2>
-        <span className="text-xs text-gray-400">{secao.global.responseCount} respostas</span>
-      </div>
+    <div className="flex items-start gap-3">
+      <div className="shadow-md">{children}</div>
+      <div className="w-36 flex flex-col gap-1.5 sticky top-4">{toolbar}</div>
+    </div>
+  );
+}
 
-      <div className="bg-white rounded-xl shadow-sm p-4" data-export-block={`chart:${titulo} — Global`}>
-        <h3 className="text-xs uppercase tracking-wide text-gray-500 mb-3">Global</h3>
-        <QuestionBarChart data={secao.global.averages} />
-      </div>
-
-      {secao.porTurma.map((t) => (
-        <div key={t.turma} className="bg-white rounded-xl shadow-sm p-4" data-export-block={`chart:${titulo} — ${t.turma}`}>
-          <h3 className="text-xs uppercase tracking-wide text-gray-500 mb-3">
-            {t.turma} <span className="normal-case text-gray-400">· {t.responseCount} respostas</span>
-          </h3>
-          <QuestionBarChart data={t.averages} />
-        </div>
-      ))}
-
-      {secao.perguntasAbertas.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm p-4 space-y-4" data-export-block={`page:${titulo} — Perguntas abertas`}>
-          <h3 className="text-xs uppercase tracking-wide text-gray-500">Perguntas abertas</h3>
-          {secao.perguntasAbertas.map((p) => (
-            <div key={p.question}>
-              <p className="text-sm font-medium text-gray-700 mb-1">{p.question}</p>
-              <ul className="space-y-1">
-                {p.answers.map((a, i) => (
-                  <li key={i} className="text-sm text-gray-600 border-t border-gray-100 pt-1 first:border-0 first:pt-0">{a}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
+/** Pergunta aberta: pagina por altura real e põe cada página na sua linha (com Resumo antes). */
+function TextoRows(props: {
+  spec: Extract<PageSpec, { kind: "texto" }>;
+  apagadas: Set<string>;
+  temResumo: boolean;
+  onApagar: (pageId: string) => void;
+  onResumo: () => void;
+}) {
+  const { spec } = props;
+  const { chunks, medidor } = usePaginacao(spec.question, spec.answers);
+  const header = SECAO_HEADER[spec.sec];
+  const resumoId = `${spec.id}#resumo`;
+  return (
+    <>
+      {medidor}
+      {props.temResumo && !props.apagadas.has(resumoId) && (
+        <PageRow toolbar={<Btn tone="danger" onClick={() => props.onApagar(resumoId)}>Apagar</Btn>}>
+          <SummaryPage pageId={resumoId} header={header} question={spec.question} />
+        </PageRow>
       )}
-    </section>
+      {(chunks ?? []).map((answers, i) => {
+        const pageId = `${spec.id}#${i}`;
+        if (props.apagadas.has(pageId)) return null;
+        return (
+          <PageRow
+            key={pageId}
+            toolbar={
+              <>
+                <Btn tone="danger" onClick={() => props.onApagar(pageId)}>Apagar</Btn>
+                {i === 0 && (
+                  <Btn tone={props.temResumo ? "danger" : "primary"} onClick={props.onResumo}>
+                    {props.temResumo ? "Eliminar Resumo" : "Criar Resumo"}
+                  </Btn>
+                )}
+              </>
+            }
+          >
+            <TextPage pageId={pageId} header={header} titulo={i === 0 ? spec.question : null} answers={answers} />
+          </PageRow>
+        );
+      })}
+    </>
   );
 }
 
-function ParticipantTables({ grupos }: { grupos: ReportData["participantesPorTurma"] }) {
-  const comDados = grupos.filter((g) => g.participantes.length > 0);
-  if (comDados.length === 0) return null;
-  return (
-    <section className="space-y-6">
-      <h2 className="text-lg font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Avaliações individuais</h2>
-      {comDados.map((g) => (
-        <div key={g.turma} className="bg-white rounded-xl shadow-sm p-4 overflow-x-auto" data-export-block={`page:Avaliações individuais — ${g.turma}`}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-xs uppercase tracking-wide text-gray-500">{g.turma}</h3>
-            {g.mediaTurma !== null && (
-              <span className="text-sm font-bold" style={{ color: BRAND.teal }}>Média da turma: {g.mediaTurma}</span>
-            )}
-          </div>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
-                <th className="py-1 pr-4">Participante</th>
-                <th className="py-1">Média</th>
-              </tr>
-            </thead>
-            <tbody>
-              {g.participantes.map((p) => (
-                <tr key={p.submissionId} className="border-t border-gray-100">
-                  <td className="py-1.5 pr-4 text-gray-700">{p.nome}</td>
-                  <td className="py-1.5 font-medium text-gray-800">{p.media ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
-    </section>
-  );
-}
-
+// ── página ─────────────────────────────────────────────────────────────────────────────
 function RelatorioConteudo() {
   const params = useSearchParams();
   const sigla = params.get("sigla");
@@ -154,20 +195,12 @@ function RelatorioConteudo() {
   const [data, setData] = useState<ReportData | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [exportando, setExportando] = useState<"pdf" | "pptx" | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  async function handleExport(tipo: "pdf" | "pptx") {
-    if (!data || !containerRef.current) return;
-    setExportando(tipo);
-    try {
-      if (tipo === "pdf") await exportReportPdf(data, containerRef.current);
-      else await exportReportPptx(data, containerRef.current);
-    } catch {
-      setErro(`Erro ao gerar o ${tipo.toUpperCase()}.`);
-    } finally {
-      setExportando(null);
-    }
-  }
+  const [apagadas, setApagadas] = useState<Set<string>>(new Set());
+  const [resumos, setResumos] = useState<Set<string>>(new Set());
+  const [charts, setCharts] = useState<Record<string, ChartCfg>>({});
+  const [rotulos, setRotulos] = useState<Record<Secao, Record<string, string>>>({ assessment: {}, evaluation: {} });
+  const [painel, setPainel] = useState<Painel | null>(null);
+  const deckRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!sigla || !programa) return;
@@ -180,58 +213,379 @@ function RelatorioConteudo() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sigla, programa, turmas.join(",")]);
 
+  const pages = useMemo(() => (data ? buildPages(data) : []), [data]);
+  const chartSpecs = useMemo(() => {
+    const m = new Map<string, Extract<PageSpec, { kind: "chart" }>>();
+    for (const p of pages) if (p.kind === "chart") m.set(p.id, p);
+    return m;
+  }, [pages]);
+
+  const cfgOf = useCallback((pageId: string): ChartCfg => charts[pageId] ?? cfgDefault(chartSpecs.get(pageId)?.sec ?? "assessment"), [charts, chartSpecs]);
+  const setCfg = (pageId: string, patch: Partial<ChartCfg>) => setCharts((c) => ({ ...c, [pageId]: { ...cfgOf(pageId), ...patch } }));
+
+  const barsOf = useCallback(
+    (pageId: string): DeckBar[] => {
+      const spec = chartSpecs.get(pageId);
+      if (!spec) return [];
+      const cfg = cfgOf(pageId);
+      return spec.averages
+        .filter((a) => !cfg.excluidas.includes(a.question))
+        .map((a) => ({
+          question: a.question,
+          label: rotulos[spec.sec][a.question] ?? a.question,
+          media: a.media,
+          cor: cfg.cores[a.question] ?? corBarra(a.media, spec.sec, cfg.orientacao),
+        }));
+    },
+    [chartSpecs, cfgOf, rotulos],
+  );
+
+  const chartExport = useCallback(
+    (pageId: string): ChartExport | undefined => {
+      const spec = chartSpecs.get(pageId);
+      if (!spec) return undefined;
+      return { titulo: spec.titulo, orientacao: cfgOf(pageId).orientacao, bars: barsOf(pageId), responseCount: spec.responseCount };
+    },
+    [chartSpecs, cfgOf, barsOf],
+  );
+
+  const apagar = (pageId: string) => setApagadas((s) => new Set(s).add(pageId));
+
+  async function handleExport(tipo: "pdf" | "pptx") {
+    if (!data || !deckRef.current) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    setExportando(tipo);
+    try {
+      const nome = nomeFicheiro(data.turmasInfo, tipo);
+      if (tipo === "pdf") await exportDeckPdf(deckRef.current, nome);
+      else await exportDeckPptx(deckRef.current, chartExport, nome);
+    } catch (e) {
+      console.error(e);
+      setErro(`Erro ao gerar o ${tipo.toUpperCase()}.`);
+    } finally {
+      setExportando(null);
+    }
+  }
+
   if (!sigla || !programa) return <p className="text-sm text-red-500">Falta sigla/programa na URL.</p>;
   if (erro) return <p className="text-sm text-red-500">{erro}</p>;
   if (!data) return <p className="text-sm text-gray-400">A carregar…</p>;
 
+  const scope = scopeTemporal(data.turmasInfo);
+  const pendentes = data.turmasInfo.filter((t) => t.fonte === "pendente" || !t.formador);
+
+  function renderPage(p: PageSpec): ReactNode {
+    if (p.kind !== "texto" && apagadas.has(p.id)) return null;
+    const apagarBtn = (
+      <Btn tone="danger" onClick={() => setPainel({ tipo: "apagar", pageId: p.id })}>
+        Apagar
+      </Btn>
+    );
+    switch (p.kind) {
+      case "participantes":
+        return (
+          <PageRow key={p.id} toolbar={apagarBtn}>
+            <ParticipantTablePage pageId={p.id} turma={p.turma} participantes={p.participantes} />
+          </PageRow>
+        );
+      case "hero":
+        return (
+          <PageRow key={p.id} toolbar={apagarBtn}>
+            <HeroPage pageId={p.id} subtitulo={scope} />
+          </PageRow>
+        );
+      case "banner":
+        return (
+          <PageRow key={p.id} toolbar={apagarBtn}>
+            <BannerPage pageId={p.id} titulo={data!.programa} subtitulo="" scope={scope} trainers={trainers(data!.turmasInfo)} />
+          </PageRow>
+        );
+      case "capa":
+        return (
+          <PageRow key={p.id} toolbar={apagarBtn}>
+            <CapaSecaoPage pageId={p.id} sec={p.sec} />
+          </PageRow>
+        );
+      case "chart": {
+        const cfg = cfgOf(p.id);
+        return (
+          <PageRow
+            key={p.id}
+            toolbar={
+              <>
+                {apagarBtn}
+                <Btn onClick={() => setPainel({ tipo: "rotulos", pageId: p.id })}>Editar rótulos</Btn>
+                <Btn onClick={() => setPainel({ tipo: "perguntas", pageId: p.id })}>Selecionar perguntas</Btn>
+                {p.sec === "evaluation" && (
+                  <Btn onClick={() => setCfg(p.id, { orientacao: cfg.orientacao === "horizontal" ? "vertical" : "horizontal", barWidth: cfg.orientacao === "horizontal" ? 30 : 35 })}>
+                    {cfg.orientacao === "horizontal" ? "Barras verticais" : "Barras horizontais"}
+                  </Btn>
+                )}
+                <Btn onClick={() => setPainel({ tipo: "largura", pageId: p.id })}>Largura barras</Btn>
+                <p className="text-[10px] text-gray-400 leading-tight px-1">Clicar numa barra muda a cor.</p>
+              </>
+            }
+          >
+            <ChartPage
+              pageId={p.id}
+              header={SECAO_HEADER[p.sec]}
+              titulo={p.titulo}
+              bars={barsOf(p.id)}
+              orientacao={cfg.orientacao}
+              barWidth={cfg.barWidth}
+              responseCount={p.responseCount}
+              onBarClick={(question) => setPainel({ tipo: "cor", pageId: p.id, question })}
+            />
+          </PageRow>
+        );
+      }
+      case "texto":
+        return (
+          <TextoRows
+            key={p.id}
+            spec={p}
+            apagadas={apagadas}
+            temResumo={resumos.has(p.id)}
+            onApagar={(pageId) => setPainel({ tipo: "apagar", pageId })}
+            onResumo={() =>
+              setResumos((s) => {
+                const n = new Set(s);
+                if (n.has(p.id)) n.delete(p.id);
+                else n.add(p.id);
+                return n;
+              })
+            }
+          />
+        );
+      case "end":
+        return (
+          <PageRow key={p.id} toolbar={apagarBtn}>
+            <EndPage pageId={p.id} />
+          </PageRow>
+        );
+    }
+  }
+
+  const painelSpec = painel && painel.tipo !== "apagar" ? chartSpecs.get(painel.pageId) : undefined;
+
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-16">
-      <header className="bg-white rounded-2xl shadow-sm p-6 flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <p className="text-xs uppercase tracking-wide text-gray-400 mb-1">Training Report</p>
-          <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>{data.sigla} — {data.programa}</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            {data.turmas.join(", ")} · {data.responseCountGlobal} respostas no total
-          </p>
-          <TurmasInfoLine turmasInfo={data.turmasInfo} />
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => handleExport("pdf")}
-            disabled={exportando !== null}
-            className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition disabled:opacity-50"
-          >
-            {exportando === "pdf" ? "A gerar PDF…" : "Download PDF"}
-          </button>
-          <button
-            onClick={() => handleExport("pptx")}
-            disabled={exportando !== null}
-            className="px-3 py-1.5 rounded-lg text-white text-sm font-medium transition hover:opacity-90 disabled:opacity-50"
-            style={{ background: BRAND.teal }}
-          >
-            {exportando === "pptx" ? "A gerar PPTX…" : "Download PPTX"}
-          </button>
+    <>
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200 mb-6">
+        <div className="max-w-[1140px] mx-auto px-4 py-3 flex items-center justify-between gap-4 flex-wrap">
+          <div className="min-w-0">
+            <Link href="/" className="text-xs text-gray-400 hover:text-gray-600">← voltar ao seletor</Link>
+            <h1 className="text-lg font-bold truncate" style={{ color: BRAND.teal }}>
+              {data.sigla} — {data.programa}
+            </h1>
+            <p className="text-xs text-gray-500">
+              {data.turmas.join(", ")} · {data.responseCountGlobal} respostas
+              {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
+            </p>
+          </div>
+          <div className="flex gap-2 items-center">
+            {apagadas.size > 0 && (
+              <button onClick={() => setApagadas(new Set())} className="text-xs text-gray-500 hover:text-gray-700 underline">
+                Repor {apagadas.size} página{apagadas.size > 1 ? "s" : ""} apagada{apagadas.size > 1 ? "s" : ""}
+              </button>
+            )}
+            <button
+              onClick={() => handleExport("pdf")}
+              disabled={exportando !== null}
+              className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition disabled:opacity-50"
+            >
+              {exportando === "pdf" ? "A gerar PDF…" : "Gerar PDF"}
+            </button>
+            <button
+              onClick={() => handleExport("pptx")}
+              disabled={exportando !== null}
+              className="px-3 py-1.5 rounded-lg text-white text-sm font-medium transition hover:opacity-90 disabled:opacity-50"
+              style={{ background: BRAND.teal }}
+            >
+              {exportando === "pptx" ? "A gerar PPTX…" : "Gerar PPTX"}
+            </button>
+          </div>
         </div>
       </header>
 
-      <div ref={containerRef} className="space-y-8">
-        <SectionBlock titulo="Training Assessment" secao={data.assessment} />
-        <SectionBlock titulo="Training Evaluation" secao={data.evaluation} />
-        <ParticipantTables grupos={data.participantesPorTurma} />
+      <div ref={deckRef} className="rs-deck relative flex flex-col items-center gap-6 pb-16">
+        {pages.map(renderPage)}
       </div>
 
-      <footer className="text-center text-xs text-gray-400 pt-8">www.mind4time.com</footer>
-    </div>
+      {/* Apagar página */}
+      <Modal
+        open={painel?.tipo === "apagar"}
+        onClose={() => setPainel(null)}
+        title="Apagar página"
+        size="sm"
+        footer={
+          <>
+            <button onClick={() => setPainel(null)} className="px-3 py-1.5 text-sm text-gray-600">Cancelar</button>
+            <button
+              onClick={() => {
+                if (painel) apagar(painel.pageId);
+                setPainel(null);
+              }}
+              className="px-3 py-1.5 rounded-lg text-sm text-white bg-red-600 hover:bg-red-700"
+            >
+              Apagar
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-gray-600">A página sai do relatório e do export. Pode ser reposta no topo enquanto não recarregar.</p>
+      </Modal>
+
+      {/* Cor da barra */}
+      <Modal open={painel?.tipo === "cor"} onClose={() => setPainel(null)} title="Cor da barra" size="sm">
+        {painel?.tipo === "cor" && (
+          <div className="space-y-3">
+            <p className="text-xs text-gray-500 line-clamp-2">{painel.question}</p>
+            <div className="flex gap-2">
+              {REPORT_PICKER.map((c) => (
+                <button
+                  key={c}
+                  aria-label={c}
+                  onClick={() => {
+                    setCfg(painel.pageId, { cores: { ...cfgOf(painel.pageId).cores, [painel.question]: c } });
+                    setPainel(null);
+                  }}
+                  className="w-10 h-10 rounded-md border border-gray-200"
+                  style={{ background: c }}
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                const cores = { ...cfgOf(painel.pageId).cores };
+                delete cores[painel.question];
+                setCfg(painel.pageId, { cores });
+                setPainel(null);
+              }}
+              className="text-xs text-gray-500 underline"
+            >
+              Voltar à cor automática
+            </button>
+          </div>
+        )}
+      </Modal>
+
+      {/* Rótulos (valem para a secção inteira, como no antigo) */}
+      <Modal
+        open={painel?.tipo === "rotulos"}
+        onClose={() => setPainel(null)}
+        title={painelSpec ? `Rótulos — ${SECAO_HEADER[painelSpec.sec]}` : "Rótulos"}
+        size="lg"
+        footer={
+          painelSpec && (
+            <button onClick={() => setRotulos((r) => ({ ...r, [painelSpec.sec]: {} }))} className="px-3 py-1.5 text-sm text-gray-600">
+              Repor rótulos
+            </button>
+          )
+        }
+      >
+        {painelSpec && (
+          <div className="space-y-2 max-h-[60vh] overflow-auto">
+            <p className="text-xs text-gray-400">Aplica-se a todos os gráficos desta secção. Enter ou sair do campo para aplicar.</p>
+            {painelSpec.averages.map((a) => (
+              <label key={a.question} className="block">
+                <span className="block text-[11px] text-gray-400 truncate" title={a.question}>{a.question}</span>
+                <input
+                  defaultValue={rotulos[painelSpec.sec][a.question] ?? a.question}
+                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                  onBlur={(e) => {
+                    const v = e.target.value.trim();
+                    setRotulos((r) => {
+                      const sec = { ...r[painelSpec.sec] };
+                      if (v && v !== a.question) sec[a.question] = v;
+                      else delete sec[a.question];
+                      return { ...r, [painelSpec.sec]: sec };
+                    });
+                  }}
+                  className="w-full px-2 py-1.5 border border-gray-200 rounded text-sm"
+                />
+              </label>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {/* Perguntas no gráfico */}
+      <Modal open={painel?.tipo === "perguntas"} onClose={() => setPainel(null)} title="Perguntas no gráfico" size="lg">
+        {painel?.tipo === "perguntas" && painelSpec && (
+          <div className="space-y-3">
+            <div className="flex gap-3 text-xs">
+              <button className="underline text-gray-600" onClick={() => setCfg(painel.pageId, { excluidas: [] })}>Selecionar todas</button>
+              <button className="underline text-gray-600" onClick={() => setCfg(painel.pageId, { excluidas: painelSpec.averages.map((a) => a.question) })}>Limpar</button>
+            </div>
+            <div className="space-y-1.5 max-h-[60vh] overflow-auto">
+              {painelSpec.averages.map((a) => {
+                const excl = cfgOf(painel.pageId).excluidas;
+                return (
+                  <label key={a.question} className="flex items-start gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={!excl.includes(a.question)}
+                      onChange={(e) =>
+                        setCfg(painel.pageId, { excluidas: e.target.checked ? excl.filter((q) => q !== a.question) : [...excl, a.question] })
+                      }
+                    />
+                    <span>{rotulos[painelSpec.sec][a.question] ?? a.question}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Largura das barras */}
+      <Modal
+        open={painel?.tipo === "largura"}
+        onClose={() => setPainel(null)}
+        title="Largura das barras"
+        size="sm"
+        footer={
+          painel?.tipo === "largura" &&
+          painelSpec && (
+            <button
+              onClick={() => {
+                const w = cfgOf(painel.pageId).barWidth;
+                setCharts((c) => {
+                  const n = { ...c };
+                  for (const [id, s] of chartSpecs) if (s.sec === painelSpec.sec) n[id] = { ...(n[id] ?? cfgDefault(s.sec)), barWidth: w };
+                  return n;
+                });
+              }}
+              className="px-3 py-1.5 text-sm text-gray-600"
+            >
+              Aplicar a toda a secção
+            </button>
+          )
+        }
+      >
+        {painel?.tipo === "largura" && (
+          <div className="flex items-center gap-3">
+            <input
+              type="range"
+              min={10}
+              max={80}
+              value={cfgOf(painel.pageId).barWidth}
+              onChange={(e) => setCfg(painel.pageId, { barWidth: Number(e.target.value) })}
+              className="flex-1"
+            />
+            <span className="text-sm text-gray-600 w-12 text-right">{cfgOf(painel.pageId).barWidth}px</span>
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }
 
 export default function RelatorioPage() {
   return (
-    <main className="min-h-screen bg-gray-50 p-8">
-      <div className="max-w-4xl mx-auto mb-4">
-        <Link href="/" className="text-sm text-gray-400 hover:text-gray-600">← voltar ao seletor</Link>
-      </div>
-      <Suspense fallback={<p className="text-sm text-gray-400 text-center">A carregar…</p>}>
+    <main className="min-h-screen bg-neutral-700">
+      <Suspense fallback={<p className="text-sm text-gray-300 text-center pt-8">A carregar…</p>}>
         <RelatorioConteudo />
       </Suspense>
     </main>

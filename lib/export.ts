@@ -1,156 +1,253 @@
 "use client";
 
-// Export PDF/PPTX do relatório — funcionalidade do ReportStudio original que continua a
-// existir aqui (não é opcional, é o próprio output). Rendering livre (Q2 do mapa): PDF por
-// captura de imagem (como o legado, html2canvas), PPTX híbrido — imagem para os gráficos,
-// nativo (texto/tabela, editável) para banner, tabelas de participantes e perguntas abertas.
+// Export PDF/PPTX do deck — paridade com o report.html do m4t-op.
+// Lê o DOM das páginas (.page[data-kind]) para apanhar as edições em ecrã e as páginas apagadas.
+// PDF: cada página → imagem 1920×1080 (html2canvas, como o antigo; JPEG para não inflacionar).
+// PPTX: nativo e editável, porte direto dos renderers do antigo (cabeçalho, tabela, barras em
+// formas, bullets, capas com imagem de fundo).
 
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
 import PptxGenJS from "pptxgenjs";
-import type { Participante } from "./report";
+import { REPORT } from "./brand";
+import type { DeckBar } from "@/components/report/DeckChart";
+import type { Orientacao } from "./report-deck";
 
-export interface ReportExportData {
-  sigla: string;
-  programa: string;
-  turmas: string[];
-  responseCountGlobal: number;
-  evaluation: {
-    perguntasAbertas: { question: string; answers: string[] }[];
-  };
-  assessment: {
-    perguntasAbertas: { question: string; answers: string[] }[];
-  };
-  participantesPorTurma: { turma: string; participantes: Participante[]; mediaTurma: number | null }[];
+export interface ChartExport {
+  titulo: string;
+  orientacao: Orientacao;
+  bars: DeckBar[];
+  responseCount: number;
 }
 
-function nomeFicheiro(data: ReportExportData, ext: string): string {
-  const periodo = data.turmas[0]?.match(/[a-zç]{3}\.?\s*\d{2,4}/i)?.[0]?.replace(/\s+/g, "") ?? "sem-data";
-  return `MIND4TIME Training Report ${data.sigla} ${periodo}.${ext}`;
+const PPT_FONT = "Roboto";
+const hex = (c: string) => c.replace("#", "").toUpperCase();
+
+function paginas(deck: HTMLElement): HTMLElement[] {
+  return Array.from(deck.querySelectorAll<HTMLElement>(".page[data-kind]"));
 }
 
-/** JPEG a 85%, escala 1.5 — PNG a scale:2 chegou a produzir um PDF de 173 MB (inviável para
- * email). Nítido que chegue para ecrã/impressão sem inflacionar o ficheiro. */
-async function captureElement(el: HTMLElement): Promise<string> {
-  const canvas = await html2canvas(el, { scale: 1.5, backgroundColor: "#ffffff" });
-  return canvas.toDataURL("image/jpeg", 0.85);
-}
+const txt = (el: ParentNode, sel: string) => (el.querySelector(sel)?.textContent ?? "").trim();
 
-/** "chart:<título>" e "page:<título>" — ambos viram página de imagem no PDF (como o legado:
- * todas as .page visíveis viram canvas). Só "chart:" vira imagem no PPTX; "page:" (perguntas
- * abertas, tabelas de participantes) o PPTX constrói à parte, nativo, a partir dos dados. */
-function parseBlockTitle(raw: string | undefined): { tipo: "chart" | "page"; titulo: string } {
-  const [tipo, ...rest] = (raw ?? "").split(":");
-  return { tipo: tipo === "chart" ? "chart" : "page", titulo: rest.join(":") };
-}
-
-async function captureBlocks(container: HTMLElement, apenas?: "chart"): Promise<{ titulo: string; dataUrl: string }[]> {
-  const blocks = Array.from(container.querySelectorAll<HTMLElement>("[data-export-block]"));
-  const out: { titulo: string; dataUrl: string }[] = [];
-  for (const el of blocks) {
-    const { tipo, titulo } = parseBlockTitle(el.dataset.exportBlock);
-    if (apenas && tipo !== apenas) continue;
-    out.push({ titulo, dataUrl: await captureElement(el) });
+export async function exportDeckPdf(deck: HTMLElement, fileName: string) {
+  const doc = new jsPDF({ orientation: "landscape", unit: "px", format: [1920, 1080] });
+  const pages = paginas(deck);
+  for (let i = 0; i < pages.length; i++) {
+    const canvas = await html2canvas(pages[i], { scale: 2, backgroundColor: "#ffffff", useCORS: true });
+    if (i > 0) doc.addPage([1920, 1080], "landscape");
+    doc.addImage(canvas.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, 1920, 1080);
   }
-  return out;
+  doc.save(fileName);
 }
 
-const PAGE_W = 1920;
-const PAGE_H = 1080;
+// ── imagens (logo/fundos) como dataURL, com dimensões para "contain" ──────────────────────
+interface Img {
+  data: string;
+  w: number;
+  h: number;
+}
+const cacheImg = new Map<string, Promise<Img | null>>();
 
-export async function exportReportPdf(data: ReportExportData, container: HTMLElement) {
-  const blocos = await captureBlocks(container);
-  const doc = new jsPDF({ orientation: "landscape", unit: "px", format: [PAGE_W, PAGE_H] });
-
-  // Capa nativa — texto, sem captura.
-  doc.setTextColor(0, 130, 140);
-  doc.setFontSize(56);
-  doc.text("TRAINING REPORT", PAGE_W / 2, PAGE_H / 2 - 40, { align: "center" });
-  doc.setTextColor(90, 90, 90);
-  doc.setFontSize(28);
-  doc.text(`${data.sigla} — ${data.programa}`, PAGE_W / 2, PAGE_H / 2 + 20, { align: "center" });
-  doc.setFontSize(16);
-  doc.text(`${data.turmas.join(", ")} · ${data.responseCountGlobal} respostas`, PAGE_W / 2, PAGE_H / 2 + 60, { align: "center" });
-
-  for (const bloco of blocos) {
-    doc.addPage([PAGE_W, PAGE_H], "landscape");
-    const img = new Image();
-    img.src = bloco.dataUrl;
-    await new Promise((resolve) => (img.onload = resolve));
-    const margin = 60;
-    const maxW = PAGE_W - margin * 2;
-    const maxH = PAGE_H - margin * 2 - 60;
-    const ratio = Math.min(maxW / img.width, maxH / img.height);
-    const w = img.width * ratio;
-    const h = img.height * ratio;
-    doc.setTextColor(0, 130, 140);
-    doc.setFontSize(20);
-    doc.text(bloco.titulo, margin, margin - 10);
-    doc.addImage(bloco.dataUrl, "JPEG", (PAGE_W - w) / 2, margin + 30, w, h);
+/** Fundos (fotos, sem transparência) vão em JPEG — em PNG o PPTX passava os 10 MB. Logos em PNG. */
+function carregarImagem(src: string): Promise<Img | null> {
+  const jpeg = src.endsWith("-bg.png");
+  if (!cacheImg.has(src)) {
+    cacheImg.set(
+      src,
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement("canvas");
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          c.getContext("2d")!.drawImage(img, 0, 0);
+          const data = jpeg ? c.toDataURL("image/jpeg", 0.85) : c.toDataURL("image/png");
+          resolve({ data, w: img.naturalWidth, h: img.naturalHeight });
+        };
+        img.onerror = () => resolve(null);
+        img.src = src;
+      }),
+    );
   }
-
-  doc.addPage([PAGE_W, PAGE_H], "landscape");
-  doc.setTextColor(150, 150, 150);
-  doc.setFontSize(18);
-  doc.text("www.mind4time.com", PAGE_W / 2, PAGE_H / 2, { align: "center" });
-
-  doc.save(nomeFicheiro(data, "pdf"));
+  return cacheImg.get(src)!;
 }
 
-export async function exportReportPptx(data: ReportExportData, container: HTMLElement) {
+async function imagemContain(slide: PptxGenJS.Slide, src: string | null | undefined, box: { x: number; y: number; w: number; h: number }) {
+  if (!src) return;
+  const img = await carregarImagem(src);
+  if (!img) return;
+  const r = img.w / img.h;
+  let w = box.w;
+  let h = box.h;
+  if (r > box.w / box.h) h = w / r;
+  else w = h * r;
+  slide.addImage({ data: img.data, x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h });
+}
+
+const srcOf = (pg: HTMLElement, sel: string) => pg.querySelector<HTMLImageElement>(sel)?.getAttribute("src");
+
+async function cabecalho(slide: PptxGenJS.Slide, pg: HTMLElement) {
+  slide.background = { color: "FFFFFF" };
+  slide.addShape("rect", { x: 0, y: 0, w: 10, h: 0.52, fill: { color: hex(REPORT.headerPptx) }, line: { color: hex(REPORT.headerPptx) } });
+  await imagemContain(slide, srcOf(pg, ".header img"), { x: 0.16, y: 0.03, w: 1.65, h: 0.45 });
+  slide.addText(txt(pg, ".section-title").toUpperCase(), { x: 0.4, y: 0.12, w: 9.2, h: 0.25, align: "right", bold: true, color: "FFFFFF", fontFace: PPT_FONT, fontSize: 12 });
+}
+
+async function slideTabela(slide: PptxGenJS.Slide, pg: HTMLElement) {
+  await cabecalho(slide, pg);
+  slide.addText(txt(pg, ".eval-table-title"), { x: 0.55, y: 0.72, w: 8.9, h: 0.4, align: "center", bold: true, color: hex(REPORT.teal), fontFace: PPT_FONT, fontSize: 18 });
+  const table = pg.querySelector("table");
+  if (!table) return;
+  const cell = (el: Element) => (el.textContent ?? "").trim();
+  const ths = Array.from(table.querySelectorAll("thead th"));
+  const ncols = ths.length;
+  const rows: PptxGenJS.TableRow[] = [
+    ths.map((th, i) => ({ text: cell(th), options: { bold: true, color: "FFFFFF", fill: { color: hex(REPORT.teal) }, align: i === 0 ? "left" : "center" } })),
+    ...Array.from(table.querySelectorAll("tbody tr")).map((tr) =>
+      Array.from(tr.children).map((td, i) => ({ text: cell(td), options: { align: i === 0 ? ("left" as const) : ("center" as const), color: "222222" } })),
+    ),
+    ...Array.from(table.querySelectorAll("tfoot tr")).map((tr) =>
+      Array.from(tr.children).map((td, i) => ({
+        text: cell(td),
+        options: { bold: true, align: i === 0 ? ("left" as const) : ("center" as const), color: "1C6B70", fill: { color: "DFF0F0" } },
+      })),
+    ),
+  ];
+  const totalW = 9.0;
+  const firstW = Math.min(2.4, totalW * 0.28);
+  const restW = (totalW - firstW) / Math.max(1, ncols - 1);
+  const fontSize = rows.length > 16 ? 8 : rows.length > 12 ? 9 : 10;
+  slide.addTable(rows, {
+    x: 0.5,
+    y: 1.25,
+    w: totalW,
+    colW: [firstW, ...Array(Math.max(0, ncols - 1)).fill(restW)],
+    fontFace: PPT_FONT,
+    fontSize,
+    border: { type: "solid", pt: 0.5, color: "CFE0E1" },
+    valign: "middle",
+    autoPage: false,
+  });
+}
+
+const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
+
+async function slideGrafico(slide: PptxGenJS.Slide, pg: HTMLElement, chart: ChartExport) {
+  await cabecalho(slide, pg);
+  const titulo = txt(pg, ".chart-title");
+  if (titulo) slide.addText(titulo, { x: 0.6, y: 0.86, w: 8.8, h: 0.32, align: "center", bold: true, color: "3B3B3B", fontFace: PPT_FONT, fontSize: 18 });
+  const data = chart.bars.slice(0, 18);
+  if (!data.length) {
+    slide.addText("Sem dados para este gráfico.", { x: 1, y: 2.4, w: 8, h: 0.4, align: "center", color: "666666", fontFace: PPT_FONT, fontSize: 13 });
+  } else if (chart.orientacao === "horizontal") {
+    const barsX = 3.15;
+    const rowH = clamp(2.95 / data.length, 0.34, 0.68);
+    const barH = rowH * 0.62;
+    data.forEach((d, i) => {
+      const y = 1.3 + i * rowH;
+      const barW = Math.max(0.06, 5.35 * clamp((d.media - 1) / 4, 0, 1));
+      slide.addText(d.label.toUpperCase(), { x: 0.5, y: y - 0.01, w: 2.55, h: rowH, align: "right", color: "000000", fontFace: PPT_FONT, fontSize: 11 });
+      slide.addShape("roundRect", { x: barsX, y: y + (rowH - barH) / 2, w: barW, h: barH, rectRadius: 0.02, fill: { color: hex(d.cor) }, line: { color: hex(d.cor) } });
+      slide.addText(d.media.toFixed(1), { x: barsX + barW + 0.08, y, w: 0.5, h: rowH, color: "000000", fontFace: PPT_FONT, fontSize: 11 });
+    });
+  } else {
+    const left = 1.15;
+    const top = 1.55;
+    const areaW = 7.7;
+    const areaH = 1.95;
+    const gap = 0.11;
+    const barW = Math.max(0.12, (areaW - gap * (data.length - 1)) / data.length);
+    data.forEach((d, i) => {
+      const h = Math.max(0.06, areaH * clamp((d.media - 1) / 4, 0, 1));
+      const x = left + i * (barW + gap);
+      const y = top + (areaH - h);
+      slide.addShape("rect", { x, y, w: barW, h, fill: { color: hex(d.cor) }, line: { color: hex(d.cor) } });
+      slide.addText(d.media.toFixed(1), { x, y: y - 0.18, w: barW, h: 0.14, align: "center", color: "000000", fontFace: PPT_FONT, fontSize: 8.5 });
+      slide.addText(d.label.toUpperCase(), { x: x - 0.05, y: top + areaH + 0.02, w: 0.84, h: 0.96, color: "1A1A1A", fontFace: PPT_FONT, fontSize: 7.1, rotate: -52, valign: "top" });
+    });
+  }
+  slide.addText(txt(pg, ".chart-responses"), { x: 0.5, y: 4.72, w: 9, h: 0.25, align: "center", color: "000000", fontFace: PPT_FONT, fontSize: 11.5 });
+}
+
+async function slideTexto(slide: PptxGenJS.Slide, pg: HTMLElement) {
+  await cabecalho(slide, pg);
+  const titulo = txt(pg, ".text-question-title");
+  if (titulo) slide.addText(titulo, { x: 0.55, y: 0.78, w: 8.9, h: 0.45, bold: true, color: hex(REPORT.header), fontFace: PPT_FONT, fontSize: 17 });
+  const items = Array.from(pg.querySelectorAll(".answer-list > li"))
+    .map((li) => (li.textContent ?? "").trim())
+    .filter(Boolean);
+  if (!items.length) {
+    slide.addText("Sem respostas.", { x: 0.7, y: 1.45, w: 8.6, h: 0.3, color: "666666", fontFace: PPT_FONT, fontSize: 12 });
+    return;
+  }
+  const runs: PptxGenJS.TextProps[] = [];
+  items.forEach((item, i) => {
+    runs.push({ text: `• ${item}`, options: { breakLine: true } });
+    if (i < items.length - 1) runs.push({ text: " ", options: { breakLine: true, fontSize: 7 } });
+  });
+  slide.addText(runs, { x: 0.75, y: titulo ? 1.45 : 0.85, w: 8.6, h: 3.7, color: "1F1F1F", fontFace: PPT_FONT, fontSize: 12, valign: "top" });
+}
+
+async function slideBanner(slide: PptxGenJS.Slide, pg: HTMLElement) {
+  slide.background = { color: "FFFFFF" };
+  const left = 2.25;
+  const w = 5.7;
+  await imagemContain(slide, srcOf(pg, ".report-logo-top"), { x: 3.0, y: 0.55, w: 4.0, h: 0.8 });
+  slide.addText(txt(pg, ".banner-super"), { x: left, y: 1.45, w, h: 0.28, color: "444444", fontFace: PPT_FONT, fontSize: 12 });
+  slide.addText(txt(pg, ".banner-title"), { x: left, y: 1.86, w, h: 0.6, color: "2C8D96", fontFace: PPT_FONT, fontSize: 31, bold: true });
+  slide.addText(txt(pg, ".banner-subtitle"), { x: left, y: 2.46, w, h: 0.4, color: "1F2C30", fontFace: PPT_FONT, fontSize: 16 });
+  const linhas = Array.from(pg.querySelectorAll(".banner-details > div")).map((d) => (d.textContent ?? "").trim());
+  const runs: PptxGenJS.TextProps[] = [];
+  linhas.forEach((l, i) => {
+    const c = l.indexOf(":");
+    const after = { breakLine: true, paraSpaceAfterPt: i === linhas.length - 1 ? 0 : 5 };
+    if (c >= 0) {
+      runs.push({ text: l.slice(0, c + 1), options: { bold: true } });
+      runs.push({ text: ` ${l.slice(c + 1).trim()}`, options: after });
+    } else runs.push({ text: l, options: after });
+  });
+  if (runs.length) slide.addText(runs, { x: left, y: 3.45, w, h: 1.2, color: "2F2F2F", fontFace: PPT_FONT, fontSize: 14 });
+}
+
+async function slideHero(slide: PptxGenJS.Slide, pg: HTMLElement) {
+  slide.background = { color: "1D5E63" };
+  const bg = srcOf(pg, ".bg");
+  if (bg) {
+    const img = await carregarImagem(bg);
+    if (img) slide.addImage({ data: img.data, x: 0, y: 0, w: 10, h: 5.625, sizing: { type: "cover", w: 10, h: 5.625 } });
+  }
+  if (pg.dataset.kind === "end") {
+    await imagemContain(slide, srcOf(pg, ".report-logo-top"), { x: 3.75, y: 2.0, w: 2.5, h: 0.8 });
+    slide.addText(txt(pg, ".end-text"), { x: 1.5, y: 2.95, w: 7, h: 0.3, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 14 });
+    return;
+  }
+  await imagemContain(slide, srcOf(pg, ".report-logo-top"), { x: 3.75, y: 0.9, w: 2.5, h: 0.8 });
+  const titulo = txt(pg, ".hero-content h1");
+  const sub = txt(pg, ".hero-content .subtitle");
+  const rodape = txt(pg, ".site-footer-link");
+  if (titulo) slide.addText(titulo, { x: 0.6, y: 2.15, w: 8.8, h: 0.7, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 39, bold: true });
+  if (sub) slide.addText(sub, { x: 1.2, y: 2.95, w: 7.6, h: 0.32, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 17 });
+  if (rodape) slide.addText(rodape, { x: 1.5, y: 5.15, w: 7, h: 0.22, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 11 });
+}
+
+export async function exportDeckPptx(deck: HTMLElement, chartOf: (pageId: string) => ChartExport | undefined, fileName: string) {
   const pptx = new PptxGenJS();
   pptx.defineLayout({ name: "REPORT_16_9", width: 10, height: 5.625 });
   pptx.layout = "REPORT_16_9";
+  pptx.author = "MIND4TIME";
+  pptx.subject = "Training Report";
+  pptx.title = "Training Report";
 
-  const hero = pptx.addSlide();
-  hero.addText("TRAINING REPORT", { x: 0.5, y: 1.8, w: 9, h: 1, fontSize: 36, bold: true, color: "00828C", align: "center" });
-  hero.addText(`${data.sigla} — ${data.programa}`, { x: 0.5, y: 2.8, w: 9, h: 0.6, fontSize: 20, color: "393839", align: "center" });
-  hero.addText(`${data.turmas.join(", ")} · ${data.responseCountGlobal} respostas`, {
-    x: 0.5,
-    y: 3.4,
-    w: 9,
-    h: 0.4,
-    fontSize: 13,
-    color: "808080",
-    align: "center",
-  });
-
-  const charts = await captureBlocks(container, "chart");
-  for (const bloco of charts) {
+  for (const pg of paginas(deck)) {
     const slide = pptx.addSlide();
-    slide.addText(bloco.titulo, { x: 0.3, y: 0.15, w: 9.4, h: 0.4, fontSize: 16, bold: true, color: "00828C" });
-    slide.addImage({ data: bloco.dataUrl, x: 0.3, y: 0.65, w: 9.4, h: 4.7, sizing: { type: "contain", w: 9.4, h: 4.7 } });
+    const kind = pg.dataset.kind;
+    if (kind === "participantes") await slideTabela(slide, pg);
+    else if (kind === "chart") {
+      const chart = chartOf(pg.dataset.pageId ?? "");
+      if (chart) await slideGrafico(slide, pg, chart);
+    } else if (kind === "texto") await slideTexto(slide, pg);
+    else if (kind === "banner") await slideBanner(slide, pg);
+    else await slideHero(slide, pg); // hero, capa, end
   }
-
-  for (const grupo of data.participantesPorTurma) {
-    if (grupo.participantes.length === 0) continue;
-    const slide = pptx.addSlide();
-    slide.addText(`Avaliações Individuais — ${grupo.turma}`, { x: 0.3, y: 0.15, w: 7, h: 0.4, fontSize: 16, bold: true, color: "00828C" });
-    if (grupo.mediaTurma !== null) {
-      slide.addText(`Média da turma: ${grupo.mediaTurma}`, { x: 7.3, y: 0.15, w: 2.4, h: 0.4, fontSize: 13, bold: true, color: "00828C", align: "right" });
-    }
-    const rows: PptxGenJS.TableRow[] = [
-      [
-        { text: "Participante", options: { bold: true, color: "808080", fontSize: 10 } },
-        { text: "Média", options: { bold: true, color: "808080", fontSize: 10 } },
-      ],
-      ...grupo.participantes.map((p) => [
-        { text: p.nome, options: { fontSize: 11 } },
-        { text: String(p.media ?? "—"), options: { fontSize: 11, bold: true } },
-      ]),
-    ];
-    slide.addTable(rows, { x: 0.3, y: 0.7, w: 9.4, border: { type: "solid", color: "E5E7EB", pt: 0.5 }, autoPage: true });
-  }
-
-  const perguntasAbertas = [...data.assessment.perguntasAbertas, ...data.evaluation.perguntasAbertas];
-  for (const p of perguntasAbertas) {
-    const slide = pptx.addSlide();
-    slide.addText(p.question, { x: 0.3, y: 0.15, w: 9.4, h: 0.5, fontSize: 15, bold: true, color: "00828C" });
-    slide.addText(p.answers.map((a) => `• ${a}`).join("\n"), { x: 0.3, y: 0.75, w: 9.4, h: 4.6, fontSize: 10, color: "393839", valign: "top" });
-  }
-
-  const end = pptx.addSlide();
-  end.addText("www.mind4time.com", { x: 0.5, y: 2.6, w: 9, h: 0.5, fontSize: 16, color: "808080", align: "center" });
-
-  await pptx.writeFile({ fileName: nomeFicheiro(data, "pptx") });
+  await pptx.writeFile({ fileName });
 }
