@@ -1,78 +1,186 @@
 "use client";
 
-// Seletor do relatório: sigla → programa → turmas (chips). Substitui o index.html do m4t-op —
-// aqui o âmbito viaja na URL (querystring), não em localStorage, para o link ser partilhável.
+// Seletor do relatório — mesma lógica do index.html do m4t-op (Cliente → Programa → Período →
+// Turmas, com 🗄 arquivar por cliente / programa / período), em listas mais arejadas.
+// O âmbito viaja na URL (querystring), não em localStorage, para o link ser partilhável.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Modal from "@/components/Modal";
 import { BRAND } from "@/lib/brand";
+import { formatDateTimeLisbon } from "@/lib/dates";
 
 interface ScopeItem {
   sigla: string;
   programa: string;
   turma: string;
   periodo: string | null;
+  periodoKey: number;
+}
+
+interface Arquivado {
+  id: string;
+  cliente: string;
+  programa: string | null;
+  periodo: string | null;
+  created_at: string;
+}
+
+type AlvoArquivo = { cliente: string; programa?: string; periodo?: string };
+
+const SEM_PERIODO = "sem período";
+
+function descreverArquivo(a: { cliente: string; programa?: string | null; periodo?: string | null }): string {
+  if (a.periodo) return `o período ${a.periodo} de ${a.cliente}`;
+  if (a.programa) return `o programa ${a.programa} de ${a.cliente}`;
+  return `o cliente ${a.cliente}`;
+}
+
+function Coluna({ titulo, acao, children }: { titulo: string; acao?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col min-h-0">
+      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2">
+        <h2 className="text-sm font-semibold" style={{ color: BRAND.teal }}>{titulo}</h2>
+        {acao}
+      </div>
+      <div className="px-2 pb-2 overflow-y-auto max-h-[55vh]">{children}</div>
+    </section>
+  );
+}
+
+function Linha(props: { ativo: boolean; onClick: () => void; children: ReactNode; onArquivar?: () => void; checkbox?: boolean }) {
+  return (
+    <div
+      className={`group flex items-center gap-2 rounded-lg px-3 py-2.5 cursor-pointer transition ${props.ativo ? "" : "hover:bg-gray-50"}`}
+      style={props.ativo ? { background: `${BRAND.teal}14` } : undefined}
+      onClick={props.onClick}
+    >
+      {props.checkbox && <input type="checkbox" checked={props.ativo} readOnly className="pointer-events-none" style={{ accentColor: BRAND.teal }} />}
+      <div className="flex-1 min-w-0">{props.children}</div>
+      {props.onArquivar && (
+        <button
+          title="Arquivar"
+          onClick={(e) => {
+            e.stopPropagation();
+            props.onArquivar!();
+          }}
+          className="text-xs text-gray-400 hover:text-gray-700 px-1.5 py-0.5 rounded"
+        >
+          🗄 arquivar
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function Home() {
   const router = useRouter();
   const [scope, setScope] = useState<ScopeItem[] | null>(null);
+  const [arquivados, setArquivados] = useState<Arquivado[]>([]);
   const [erro, setErro] = useState<string | null>(null);
+  const [pesquisa, setPesquisa] = useState("");
   const [sigla, setSigla] = useState<string | null>(null);
   const [programa, setPrograma] = useState<string | null>(null);
-  const [turmasSelecionadas, setTurmasSelecionadas] = useState<string[]>([]);
+  const [periodos, setPeriodos] = useState<string[]>([]);
+  const [turmasOff, setTurmasOff] = useState<string[]>([]); // turmas desmarcadas à mão
+  const [confirmar, setConfirmar] = useState<AlvoArquivo | null>(null);
+  const [verArquivados, setVerArquivados] = useState(false);
 
-  useEffect(() => {
-    fetch("/api/report/scope")
-      .then((r) => r.json())
-      .then((d) => (Array.isArray(d) ? setScope(d) : setErro(d.error ?? "Erro ao carregar âmbito.")))
+  const carregar = useCallback(() => {
+    Promise.all([fetch("/api/report/scope").then((r) => r.json()), fetch("/api/report/archive").then((r) => r.json())])
+      .then(([s, a]) => {
+        if (!Array.isArray(s)) return setErro(s.error ?? "Erro ao carregar âmbito.");
+        setScope(s);
+        setArquivados(Array.isArray(a) ? a : []);
+      })
       .catch(() => setErro("Erro ao carregar âmbito."));
   }, []);
 
-  const siglas = useMemo(() => [...new Set((scope ?? []).map((s) => s.sigla))].sort(), [scope]);
-  const programas = useMemo(
-    () => [...new Set((scope ?? []).filter((s) => s.sigla === sigla).map((s) => s.programa))].sort(),
-    [scope, sigla],
-  );
+  useEffect(carregar, [carregar]);
+
+  const clientes = useMemo(() => {
+    const m = new Map<string, { sigla: string; programas: Set<string> }>();
+    for (const s of scope ?? []) {
+      if (!m.has(s.sigla)) m.set(s.sigla, { sigla: s.sigla, programas: new Set() });
+      m.get(s.sigla)!.programas.add(s.programa);
+    }
+    const q = pesquisa.trim().toLowerCase();
+    return [...m.values()]
+      .filter((c) => !q || c.sigla.toLowerCase().includes(q))
+      .sort((a, b) => a.sigla.localeCompare(b.sigla, "pt"));
+  }, [scope, pesquisa]);
+
+  const programas = useMemo(() => [...new Set((scope ?? []).filter((s) => s.sigla === sigla).map((s) => s.programa))].sort(), [scope, sigla]);
+
+  const periodosDisponiveis = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of scope ?? []) if (s.sigla === sigla && s.programa === programa) m.set(s.periodo ?? SEM_PERIODO, s.periodoKey);
+    return [...m.entries()].sort((a, b) => a[1] - b[1]).map(([p]) => p);
+  }, [scope, sigla, programa]);
+
   const turmas = useMemo(
     () =>
       (scope ?? [])
-        .filter((s) => s.sigla === sigla && s.programa === programa)
-        .map((s) => ({ turma: s.turma, periodo: s.periodo }))
-        .sort((a, b) => a.turma.localeCompare(b.turma)),
-    [scope, sigla, programa],
+        .filter((s) => s.sigla === sigla && s.programa === programa && periodos.includes(s.periodo ?? SEM_PERIODO))
+        .sort((a, b) => a.periodoKey - b.periodoKey || a.turma.localeCompare(b.turma)),
+    [scope, sigla, programa, periodos],
   );
+  const turmasOn = turmas.filter((t) => !turmasOff.includes(t.turma));
 
   function escolherSigla(s: string) {
     setSigla(s);
     setPrograma(null);
-    setTurmasSelecionadas([]);
+    setPeriodos([]);
+    setTurmasOff([]);
   }
 
   function escolherPrograma(p: string) {
     setPrograma(p);
-    setTurmasSelecionadas([]);
+    setTurmasOff([]);
+    // Como no antigo: escolhido o programa, os períodos começam todos marcados.
+    const ps = (scope ?? []).filter((s) => s.sigla === sigla && s.programa === p).map((s) => s.periodo ?? SEM_PERIODO);
+    setPeriodos([...new Set(ps)]);
   }
 
-  function toggleTurma(t: string) {
-    setTurmasSelecionadas((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
-  }
+  const toggle = (lista: string[], v: string) => (lista.includes(v) ? lista.filter((x) => x !== v) : [...lista, v]);
 
   function verRelatorio() {
-    if (!sigla || !programa) return;
+    if (!sigla || !programa || turmasOn.length === 0) return;
     const params = new URLSearchParams({ sigla, programa });
-    turmasSelecionadas.forEach((t) => params.append("turma", t));
+    const todasDoPrograma = (scope ?? []).filter((s) => s.sigla === sigla && s.programa === programa).length;
+    // Todas as turmas do programa = sem filtro na URL (mesmo scope das edições gravadas "de tudo").
+    if (turmasOn.length !== todasDoPrograma) turmasOn.forEach((t) => params.append("turma", t.turma));
     router.push(`/relatorio?${params.toString()}`);
   }
 
+  async function arquivar(alvo: AlvoArquivo) {
+    const r = await fetch("/api/report/archive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(alvo) });
+    if (!r.ok) return setErro("Erro ao arquivar.");
+    if (!alvo.programa && !alvo.periodo && alvo.cliente === sigla) {
+      setSigla(null);
+      setPrograma(null);
+      setPeriodos([]);
+    }
+    if (alvo.programa && alvo.programa === programa) setPrograma(null);
+    if (alvo.periodo) setPeriodos((ps) => ps.filter((p) => p !== alvo.periodo));
+    carregar();
+  }
+
+  async function desarquivar(id: string) {
+    await fetch(`/api/report/archive?id=${id}`, { method: "DELETE" });
+    carregar();
+  }
+
+  const clienteSel = clientes.find((c) => c.sigla === sigla);
+
   return (
-    <main className="min-h-screen bg-gray-50 p-8">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <main className="min-h-screen bg-gray-50 px-4 py-8">
+      <div className="max-w-6xl mx-auto space-y-5">
         <header className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>ReportStudio</h1>
-            <p className="text-sm text-gray-500">Escolhe cliente, programa e turmas para gerar o relatório.</p>
+            <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Gerar relatório</h1>
+            <p className="text-sm text-gray-500">Cliente → programa → períodos → turmas.</p>
           </div>
           <Link href="/curadoria" className="text-sm text-gray-400 hover:text-gray-600 whitespace-nowrap">Curadoria →</Link>
         </header>
@@ -82,78 +190,142 @@ export default function Home() {
 
         {scope && (
           <>
-            <section className="bg-white rounded-xl shadow-sm p-4">
-              <h2 className="text-xs uppercase tracking-wide text-gray-500 mb-2">Cliente</h2>
-              <div className="flex flex-wrap gap-2">
-                {siglas.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => escolherSigla(s)}
-                    className={`px-3 py-1.5 rounded-full text-sm font-medium transition ${
-                      sigla === s ? "text-white shadow-sm" : "text-gray-500 hover:bg-gray-100"
-                    }`}
-                    style={sigla === s ? { background: BRAND.teal } : { background: "#f4f4f5" }}
-                  >
-                    {s}
-                  </button>
+            <div className="grid gap-4 md:grid-cols-3 items-start">
+              <Coluna
+                titulo={`Cliente (${clientes.length})`}
+                acao={
+                  <input
+                    value={pesquisa}
+                    onChange={(e) => setPesquisa(e.target.value)}
+                    placeholder="Procurar…"
+                    className="w-32 px-2 py-1 text-sm border border-gray-200 rounded-md"
+                  />
+                }
+              >
+                {clientes.map((c) => (
+                  <Linha key={c.sigla} ativo={sigla === c.sigla} onClick={() => escolherSigla(c.sigla)} onArquivar={() => setConfirmar({ cliente: c.sigla })}>
+                    <div className="text-sm font-medium text-gray-800">{c.sigla}</div>
+                  </Linha>
                 ))}
-              </div>
-            </section>
+                {clientes.length === 0 && <p className="text-sm text-gray-400 px-3 py-2">Nenhum cliente.</p>}
+              </Coluna>
 
-            {sigla && (
-              <section className="bg-white rounded-xl shadow-sm p-4">
-                <h2 className="text-xs uppercase tracking-wide text-gray-500 mb-2">Programa</h2>
-                <div className="flex flex-wrap gap-2">
-                  {programas.map((p) => (
-                    <button
+              <Coluna titulo="Programa">
+                {!sigla && <p className="text-sm text-gray-400 px-3 py-2">Escolhe um cliente.</p>}
+                {sigla &&
+                  programas.map((p) => (
+                    <Linha key={p} ativo={programa === p} onClick={() => escolherPrograma(p)} onArquivar={() => setConfirmar({ cliente: sigla, programa: p })}>
+                      <div className="text-sm font-medium text-gray-800">{p}</div>
+                    </Linha>
+                  ))}
+              </Coluna>
+
+              <Coluna
+                titulo="Período"
+                acao={
+                  programa && (
+                    <button onClick={() => setPeriodos(periodosDisponiveis)} className="text-xs px-2 py-1 rounded-md border" style={{ borderColor: BRAND.teal, color: BRAND.teal }}>
+                      Selecionar todos
+                    </button>
+                  )
+                }
+              >
+                {!programa && <p className="text-sm text-gray-400 px-3 py-2">Escolhe um programa.</p>}
+                {programa &&
+                  periodosDisponiveis.map((p) => (
+                    <Linha
                       key={p}
-                      onClick={() => escolherPrograma(p)}
-                      className={`px-3 py-1.5 rounded-full text-sm font-medium transition ${
-                        programa === p ? "text-white shadow-sm" : "text-gray-500 hover:bg-gray-100"
-                      }`}
-                      style={programa === p ? { background: BRAND.teal } : { background: "#f4f4f5" }}
+                      checkbox
+                      ativo={periodos.includes(p)}
+                      onClick={() => setPeriodos((ps) => toggle(ps, p))}
+                      onArquivar={p === SEM_PERIODO ? undefined : () => setConfirmar({ cliente: sigla!, periodo: p })}
                     >
-                      {p}
-                    </button>
+                      <div className="text-sm text-gray-800">{p}</div>
+                    </Linha>
                   ))}
-                </div>
-              </section>
-            )}
+              </Coluna>
+            </div>
 
-            {sigla && programa && (
-              <section className="bg-white rounded-xl shadow-sm p-4">
-                <h2 className="text-xs uppercase tracking-wide text-gray-500 mb-2">
-                  Turmas <span className="normal-case text-gray-400">(nenhuma selecionada = todas)</span>
+            {programa && turmas.length > 0 && (
+              <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+                <h2 className="text-sm font-semibold mb-3" style={{ color: BRAND.teal }}>
+                  {clienteSel?.sigla} · {programa} — turmas ({turmasOn.length}/{turmas.length})
                 </h2>
-                <div className="flex flex-wrap gap-2">
-                  {turmas.map(({ turma, periodo }) => (
-                    <button
-                      key={turma}
-                      onClick={() => toggleTurma(turma)}
-                      className={`px-3 py-1.5 rounded-full text-sm font-medium transition ${
-                        turmasSelecionadas.includes(turma) ? "text-white shadow-sm" : "text-gray-500 hover:bg-gray-100"
-                      }`}
-                      style={turmasSelecionadas.includes(turma) ? { background: BRAND.teal } : { background: "#f4f4f5" }}
-                    >
-                      {turma}
-                      {periodo && <span className="opacity-70"> · {periodo}</span>}
-                    </button>
+                <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+                  {turmas.map((t) => (
+                    <Linha key={t.turma} checkbox ativo={!turmasOff.includes(t.turma)} onClick={() => setTurmasOff((o) => toggle(o, t.turma))}>
+                      <span className="text-sm text-gray-800">{t.turma}</span>
+                      {t.periodo && <span className="text-xs text-gray-400"> · {t.periodo}</span>}
+                    </Linha>
                   ))}
                 </div>
               </section>
             )}
 
-            <button
-              onClick={verRelatorio}
-              disabled={!sigla || !programa}
-              className="px-4 py-2 rounded-xl text-white text-sm font-semibold transition hover:opacity-90 disabled:opacity-40"
-              style={{ background: BRAND.teal }}
-            >
-              Ver Relatório
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                onClick={verRelatorio}
+                disabled={!sigla || !programa || turmasOn.length === 0}
+                className="px-5 py-2.5 rounded-xl text-white text-sm font-semibold transition hover:opacity-90 disabled:opacity-40"
+                style={{ background: BRAND.teal }}
+              >
+                Ver Relatório
+              </button>
+              <button onClick={() => setVerArquivados((v) => !v)} className="text-sm text-gray-500 hover:text-gray-700 underline">
+                🗄 Arquivados ({arquivados.length})
+              </button>
+            </div>
+
+            {verArquivados && (
+              <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+                <h2 className="text-sm font-semibold mb-2" style={{ color: BRAND.teal }}>Arquivados</h2>
+                {arquivados.length === 0 && <p className="text-sm text-gray-400">Nada arquivado.</p>}
+                <ul className="divide-y divide-gray-100">
+                  {arquivados.map((a) => (
+                    <li key={a.id} className="flex items-center justify-between gap-3 py-2">
+                      <span className="text-sm text-gray-700">
+                        {a.cliente}
+                        {a.programa && <span className="text-gray-500"> · {a.programa}</span>}
+                        {a.periodo && <span className="text-gray-500"> · {a.periodo}</span>}
+                        <span className="text-xs text-gray-400"> — arquivado a {formatDateTimeLisbon(a.created_at)}</span>
+                      </span>
+                      <button onClick={() => desarquivar(a.id)} className="text-xs underline" style={{ color: BRAND.teal }}>
+                        Desarquivar
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </>
         )}
       </div>
+
+      <Modal
+        open={confirmar !== null}
+        onClose={() => setConfirmar(null)}
+        title="Arquivar"
+        size="sm"
+        footer={
+          <>
+            <button onClick={() => setConfirmar(null)} className="px-3 py-1.5 text-sm text-gray-600">Cancelar</button>
+            <button
+              onClick={() => {
+                if (confirmar) arquivar(confirmar);
+                setConfirmar(null);
+              }}
+              className="px-3 py-1.5 rounded-lg text-sm text-white"
+              style={{ background: BRAND.teal }}
+            >
+              Arquivar
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-gray-600">
+          Arquivar {confirmar ? descreverArquivo(confirmar) : ""}? Deixa de aparecer no seletor. Não apaga respostas e pode ser desarquivado em baixo.
+        </p>
+      </Modal>
     </main>
   );
 }

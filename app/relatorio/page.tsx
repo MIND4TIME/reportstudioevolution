@@ -215,6 +215,7 @@ function RelatorioConteudo() {
   const [modo, setModo] = useState<"editado" | "original">("editado");
   const [versao, setVersao] = useState<{ createdAt: string; versoes: number } | null>(null);
   const [aGuardar, setAGuardar] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
   const deckRef = useRef<HTMLDivElement>(null);
   const original = modo === "original";
 
@@ -305,12 +306,33 @@ function RelatorioConteudo() {
       }).then((res) => res.json());
       if (r.error) throw new Error(r.error);
       setVersao((v) => ({ createdAt: r.createdAt, versoes: (v?.versoes ?? 0) + 1 }));
+      setAviso(await gravarFormador(edits.textos["banner:trainers"]));
     } catch (e) {
       console.error(e);
       setErro("Erro ao guardar as edições.");
     } finally {
       setAGuardar(false);
     }
+  }
+
+  /** "Trainers" escrito no banner → formador das turmas (rse_turma_overrides), para valer também
+   * fora deste relatório. Turmas sem formador recebem-no; com uma só turma, corrige-a; com várias
+   * turmas já com formador não mexe (seriam formadores diferentes) — corrige-se no /curadoria. */
+  async function gravarFormador(valor: TextoEditado | undefined): Promise<string | null> {
+    if (!data || typeof valor !== "string") return null;
+    const formador = valor.trim();
+    if (!formador || formador.toLowerCase() === "por confirmar") return null;
+    const semFormador = data.turmasInfo.filter((t) => !t.formador).map((t) => t.turma);
+    const alvo = semFormador.length > 0 ? semFormador : data.turmas.length === 1 ? data.turmas : [];
+    if (alvo.length === 0) return "Formador editado só neste relatório — com várias turmas, corrige cada uma no /curadoria.";
+    const r = await fetch("/api/report/formador", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sigla: data.sigla, programa: data.programa, turmas: alvo, formador }),
+    }).then((res) => res.json());
+    if (r.error) return `Erro ao gravar o formador: ${r.error}`;
+    setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (alvo.includes(t.turma) ? { ...t, formador, fonte: "override" as const } : t)) });
+    return `Formador "${formador}" gravado em ${alvo.length} turma${alvo.length > 1 ? "s" : ""}: ${alvo.join(", ")}.`;
   }
 
   /** Alterna para o original e volta sem perder o que não foi guardado (rascunho dos textos). */
@@ -459,6 +481,11 @@ function RelatorioConteudo() {
                 <span className="text-gray-400" title={ocultas.join("\n")}>
                   {" "}
                   · {ocultas.length} pergunta{ocultas.length > 1 ? "s" : ""} aberta{ocultas.length > 1 ? "s" : ""} fora da curadoria (passar o rato para ver)
+                </span>
+              )}
+              {aviso && (
+                <span className="block" style={{ color: BRAND.teal }}>
+                  {aviso}
                 </span>
               )}
             </p>
