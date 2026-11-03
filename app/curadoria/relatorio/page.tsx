@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import BotaoInicio from "@/components/BotaoInicio";
 import { BRAND } from "@/lib/brand";
 
 interface Pergunta {
@@ -135,7 +136,7 @@ export default function DefinicoesPage() {
           </div>
           <div className="flex gap-4 text-sm whitespace-nowrap">
             <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria</Link>
-            <Link href="/" className="text-gray-400 hover:text-gray-600">← seletor</Link>
+            <BotaoInicio />
           </div>
         </header>
 

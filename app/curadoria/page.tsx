@@ -6,6 +6,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import BotaoInicio from "@/components/BotaoInicio";
 import { useSearchParams } from "next/navigation";
 import { BRAND } from "@/lib/brand";
 import Modal from "@/components/Modal";
@@ -611,7 +612,7 @@ export default function CuradoriaPage() {
           </div>
           <div className="flex gap-4 text-sm">
             <Link href="/curadoria/relatorio" className="text-gray-400 hover:text-gray-600">Títulos, perguntas e rótulos →</Link>
-            <Link href="/" className="text-gray-400 hover:text-gray-600">← seletor</Link>
+            <BotaoInicio />
           </div>
         </header>
         <Suspense>

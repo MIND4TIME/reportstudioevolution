@@ -11,7 +11,7 @@
 
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import Link from "next/link";
+import BotaoInicio from "@/components/BotaoInicio";
 import Modal from "@/components/Modal";
 import { BRAND, REPORT_PICKER } from "@/lib/brand";
 import type { DeckBar } from "@/components/report/DeckChart";
@@ -615,8 +615,9 @@ function RelatorioConteudo() {
     <>
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200 mb-6">
         <div className="max-w-[1140px] mx-auto px-4 py-3 flex items-center justify-between gap-4 flex-wrap">
-          <div className="min-w-0">
-            <Link href="/" className="text-xs text-gray-400 hover:text-gray-600">← voltar ao seletor</Link>
+          <div className="min-w-0 flex items-start gap-3">
+            <BotaoInicio />
+            <div className="min-w-0">
             <h1 className="text-lg font-bold truncate" style={{ color: BRAND.teal }}>
               {data.sigla} — {data.programa}
             </h1>
@@ -630,6 +631,7 @@ function RelatorioConteudo() {
                 </span>
               )}
             </p>
+            </div>
           </div>
           <div className="flex gap-2 items-center flex-wrap">
             <span className="text-xs text-gray-400">

@@ -2,6 +2,8 @@
 // APP_PASSWORD. Mudar a password invalida todas as sessões. Web Crypto — corre no proxy e nas rotas.
 
 export const COOKIE_SESSAO = "rs_sessao";
+/** Segunda porta: as Definições do relatório têm password própria (DEFINICOES_PASSWORD). */
+export const COOKIE_DEFINICOES = "rs_definicoes";
 export const DURACAO_SESSAO_S = 30 * 24 * 60 * 60; // 30 dias
 
 async function hmac(chave: string, msg: string): Promise<string> {
