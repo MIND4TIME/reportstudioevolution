@@ -9,7 +9,6 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Modal from "@/components/Modal";
 import { BRAND } from "@/lib/brand";
-import { formatDateTimeLisbon } from "@/lib/dates";
 
 interface ScopeItem {
   sigla: string;
@@ -19,13 +18,43 @@ interface ScopeItem {
   periodoKey: number;
 }
 
-interface Arquivado {
-  id: string;
-  cliente: string;
-  programa: string | null;
-  periodo: string | null;
-  created_at: string;
-  identificadores: string[]; // turmas que esta entrada esconde: "BRISA P365 T1 jan.26"
+/** Arquivados agrupados: cliente → linhas "P365 T1" → opções de período (se o código se repetir). */
+interface ArquivoData {
+  clientes: {
+    cliente: string;
+    linhas: { programa: string; codigo: string; opcoes: { turma: string; periodo: string | null; entradaId: string }[] }[];
+  }[];
+  vazias: { cliente: string; entradaId: string; descricao: string }[];
+}
+
+const ARQUIVO_VAZIO: ArquivoData = { clientes: [], vazias: [] };
+
+function LinhaArquivada({ linha, onDesarquivar }: { linha: ArquivoData["clientes"][number]["linhas"][number]; onDesarquivar: (entradaId: string, turma: string) => void }) {
+  const [i, setI] = useState(0);
+  const op = linha.opcoes[Math.min(i, linha.opcoes.length - 1)];
+  return (
+    <li className="flex items-center justify-between gap-3 py-2">
+      <div className="flex items-center gap-3 min-w-0">
+        <span className="text-sm text-gray-800">
+          {linha.programa} {linha.codigo}
+        </span>
+        {linha.opcoes.length > 1 ? (
+          <select value={i} onChange={(e) => setI(Number(e.target.value))} className="text-xs px-1.5 py-1 border border-gray-200 rounded-md">
+            {linha.opcoes.map((o, k) => (
+              <option key={o.turma} value={k}>
+                {o.periodo ?? o.turma}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-xs text-gray-400">{op.periodo ?? ""}</span>
+        )}
+      </div>
+      <button onClick={() => onDesarquivar(op.entradaId, op.turma)} className="text-xs underline shrink-0" style={{ color: BRAND.teal }}>
+        Desarquivar
+      </button>
+    </li>
+  );
 }
 
 type AlvoArquivo = { cliente: string; programa?: string; periodo?: string };
@@ -78,7 +107,7 @@ function Linha(props: { ativo: boolean; onClick: () => void; children: ReactNode
 export default function Home() {
   const router = useRouter();
   const [scope, setScope] = useState<ScopeItem[] | null>(null);
-  const [arquivados, setArquivados] = useState<Arquivado[]>([]);
+  const [arquivo, setArquivo] = useState<ArquivoData>(ARQUIVO_VAZIO);
   const [erro, setErro] = useState<string | null>(null);
   const [pesquisa, setPesquisa] = useState("");
   const [sigla, setSigla] = useState<string | null>(null);
@@ -93,7 +122,7 @@ export default function Home() {
       .then(([s, a]) => {
         if (!Array.isArray(s)) return setErro(s.error ?? "Erro ao carregar âmbito.");
         setScope(s);
-        setArquivados(Array.isArray(a) ? a : []);
+        setArquivo(a && Array.isArray(a.clientes) ? a : ARQUIVO_VAZIO);
       })
       .catch(() => setErro("Erro ao carregar âmbito."));
   }, []);
@@ -168,10 +197,15 @@ export default function Home() {
     carregar();
   }
 
-  async function desarquivar(id: string) {
-    await fetch(`/api/report/archive?id=${id}`, { method: "DELETE" });
+  /** Desarquiva só esta turma (as outras do mesmo arquivo continuam arquivadas). */
+  async function desarquivar(id: string, turma?: string) {
+    const qs = new URLSearchParams({ id });
+    if (turma) qs.set("turma", turma);
+    await fetch(`/api/report/archive?${qs}`, { method: "DELETE" });
     carregar();
   }
+
+  const totalArquivadas = arquivo.clientes.reduce((n, c) => n + c.linhas.reduce((m, l) => m + l.opcoes.length, 0), 0) + arquivo.vazias.length;
 
   const clienteSel = clientes.find((c) => c.sigla === sigla);
 
@@ -285,34 +319,36 @@ export default function Home() {
                 Ver Relatório
               </button>
               <button onClick={() => setVerArquivados((v) => !v)} className="text-sm text-gray-500 hover:text-gray-700 underline">
-                🗄 Arquivados ({arquivados.length})
+                🗄 Arquivados ({totalArquivadas})
               </button>
             </div>
 
             {verArquivados && (
               <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
                 <h2 className="text-sm font-semibold mb-2" style={{ color: BRAND.teal }}>Arquivados</h2>
-                {arquivados.length === 0 && <p className="text-sm text-gray-400">Nada arquivado.</p>}
-                <ul className="divide-y divide-gray-100">
-                  {arquivados.map((a) => (
-                    <li key={a.id} className="flex items-start justify-between gap-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-800">
-                          {a.identificadores.length > 0
-                            ? a.identificadores.join(", ")
-                            : [a.cliente, a.programa, a.periodo].filter(Boolean).join(" ")}
-                        </div>
-                        <div className="text-xs text-gray-400">
-                          Arquivado: {descreverArquivo(a)} · {formatDateTimeLisbon(a.created_at)}
-                          {a.identificadores.length === 0 && " · sem turmas com respostas"}
-                        </div>
-                      </div>
-                      <button onClick={() => desarquivar(a.id)} className="text-xs underline shrink-0" style={{ color: BRAND.teal }}>
+                {totalArquivadas === 0 && <p className="text-sm text-gray-400">Nada arquivado.</p>}
+                <div className="space-y-4">
+                  {arquivo.clientes.map((c) => (
+                    <div key={c.cliente}>
+                      <div className="text-sm font-semibold text-gray-800">{c.cliente}</div>
+                      <ul className="divide-y divide-gray-100 pl-3">
+                        {c.linhas.map((l) => (
+                          <LinhaArquivada key={l.programa + l.codigo} linha={l} onDesarquivar={desarquivar} />
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                  {arquivo.vazias.map((v) => (
+                    <div key={v.entradaId} className="flex items-center justify-between gap-3">
+                      <span className="text-sm text-gray-500">
+                        <b className="text-gray-800">{v.cliente}</b> {v.descricao} <span className="text-xs text-gray-400">(sem turmas com respostas)</span>
+                      </span>
+                      <button onClick={() => desarquivar(v.entradaId)} className="text-xs underline" style={{ color: BRAND.teal }}>
                         Desarquivar
                       </button>
-                    </li>
+                    </div>
                   ))}
-                </ul>
+                </div>
               </section>
             )}
           </>

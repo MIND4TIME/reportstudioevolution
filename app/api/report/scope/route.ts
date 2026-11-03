@@ -11,6 +11,7 @@ interface Arquivado {
   cliente: string;
   programa: string | null;
   periodo: string | null;
+  turma: string | null;
 }
 
 export async function GET() {
@@ -22,13 +23,16 @@ export async function GET() {
         where sigla is not null and programa is not null and turma is not null
         group by sigla, programa, turma
       `,
-      db()`select cliente, programa, periodo from report_archived_scopes`,
+      db()`select cliente, programa, periodo, turma from report_archived_scopes`,
     ]);
     const rows = rawRows as { sigla: string; programa: string; turma: string; submitted_at: Date | string | null }[];
     const arquivados = rawArquivados as Arquivado[];
 
-    const arquivado = (sigla: string, programa: string, periodo: string | null) =>
-      arquivados.some((a) => a.cliente === sigla && (a.programa === null || a.programa === programa) && (a.periodo === null || a.periodo === periodo));
+    const arquivado = (sigla: string, programa: string, periodo: string | null, turma: string) =>
+      arquivados.some(
+        (a) =>
+          a.cliente === sigla && (a.programa === null || a.programa === programa) && (a.periodo === null || a.periodo === periodo) && (a.turma === null || a.turma === turma),
+      );
 
     const scope = rows
       .map((r) => {
@@ -36,7 +40,7 @@ export async function GET() {
         const periodo = periodoFrom(r.turma, submittedAt);
         return { sigla: r.sigla, programa: r.programa, turma: r.turma, periodo: periodo?.label ?? null, periodoKey: periodo?.sortKey ?? 0 };
       })
-      .filter((s) => !arquivado(s.sigla, s.programa, s.periodo));
+      .filter((s) => !arquivado(s.sigla, s.programa, s.periodo, s.turma));
 
     // Sem nome da empresa: rse_contract.crm_empresas tem a sigla vazia (verificado a 2 nov 2026),
     // não há como ligar sigla → nome. Fica só a sigla, como no antigo.
