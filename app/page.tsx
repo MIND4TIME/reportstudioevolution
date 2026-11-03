@@ -182,7 +182,18 @@ export default function Home() {
             <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Gerar relatório</h1>
             <p className="text-sm text-gray-500">Cliente → programa → períodos → turmas.</p>
           </div>
-          <Link href="/curadoria" className="text-sm text-gray-400 hover:text-gray-600 whitespace-nowrap">Curadoria →</Link>
+          <div className="flex items-center gap-4 text-sm whitespace-nowrap">
+            <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria →</Link>
+            <button
+              onClick={async () => {
+                await fetch("/api/entrar", { method: "DELETE" });
+                window.location.href = "/entrar";
+              }}
+              className="text-gray-400 hover:text-gray-600"
+            >
+              Sair
+            </button>
+          </div>
         </header>
 
         {erro && <p className="text-red-500 text-sm">{erro}</p>}

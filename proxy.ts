@@ -1,34 +1,30 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { COOKIE_SESSAO, tokenValido } from "@/lib/sessao";
 
-// Password à porta de tudo (páginas e APIs) — a app mostra respostas de clientes e escreve na
-// base própria, e não tem utilizadores (uso interno M4T). HTTP Basic: o browser pede uma vez.
-// Falha fechada: em produção, sem APP_PASSWORD definida, ninguém entra. Em local (next dev)
-// sem APP_PASSWORD fica aberto, como antes.
+// Ecrã de entrada com password à porta de tudo (páginas e APIs) — a app mostra respostas de
+// clientes e escreve na base própria, e não tem utilizadores (uso interno M4T).
+// Sem sessão: páginas → /entrar; APIs → 401. Falha fechada: em produção sem APP_PASSWORD
+// ninguém entra. Em local (next dev) sem APP_PASSWORD fica aberto, como antes.
 
-function iguais(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
+const LIVRES = ["/entrar", "/api/entrar", "/report/logo-verde.png"];
 
-export function proxy(req: NextRequest) {
+export async function proxy(req: NextRequest) {
+  const { pathname, search } = req.nextUrl;
+  if (LIVRES.includes(pathname)) return NextResponse.next();
+
   const password = process.env.APP_PASSWORD;
   if (!password) {
     if (process.env.NODE_ENV !== "production") return NextResponse.next();
     return new NextResponse("APP_PASSWORD não configurada.", { status: 503 });
   }
 
-  const header = req.headers.get("authorization") ?? "";
-  if (header.startsWith("Basic ")) {
-    const decoded = atob(header.slice(6));
-    const pass = decoded.slice(decoded.indexOf(":") + 1);
-    if (iguais(pass, password)) return NextResponse.next();
-  }
-  return new NextResponse("Autenticação necessária.", {
-    status: 401,
-    headers: { "WWW-Authenticate": 'Basic realm="ReportStudio M4T", charset="UTF-8"' },
-  });
+  if (await tokenValido(req.cookies.get(COOKIE_SESSAO)?.value, password)) return NextResponse.next();
+
+  if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Sessão necessária." }, { status: 401 });
+  const url = req.nextUrl.clone();
+  url.pathname = "/entrar";
+  url.search = `?next=${encodeURIComponent(pathname + search)}`;
+  return NextResponse.redirect(url);
 }
 
 export const config = {
