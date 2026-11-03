@@ -127,21 +127,31 @@ fora deste mapa.
 Nenhum ticket aberto. Todas as decisões deste mapa estão fechadas — ver *Not yet specified* para o
 que ainda falta afiar antes de poder abrir mais tickets.
 
+**Estado da construção (3 nov 2026)** — detalhe em [SESSION_INDEX.md](SESSION_INDEX.md):
+o sistema novo existe e está em produção (https://reportstudio-m4t.vercel.app, Vercel, deploy do
+computador). Circuito: Tally → pull diário 06:30 UTC (`08`) → base Neon própria → fila única "por
+resolver" na Curadoria (`01`/`03`/`08`) → relatório com edição versionada e PDF/PPTX (`07`).
+Histórico (`05`) fechado: Supabase + as 21 Sheets cruzadas, 94 submissões só-Sheet recuperadas pela
+API do Tally. O antigo continua intocado em paralelo (restrição dura).
+
 ## Not yet specified
 
 - **O cutover.** Quando e como a Sheet **da produção atual** morre, o Apps Script desliga e o
-  GitHub Pages sai de cena. Deliberadamente adiado pela restrição dura; só ganha forma quando o
-  sistema novo existir e o `07` provar equivalência. A arquitetura de ingestão do sistema novo em
+  GitHub Pages sai de cena. Deliberadamente adiado pela restrição dura. **Já desbloqueado em
+  parte (3 nov 2026):** o sistema novo existe e tem os mesmos dados; falta o Gonçalo aprovar a
+  equivalência do `07` lado a lado e decidir a data. A arquitetura de ingestão do sistema novo em
   si — sem Sheets, desde o primeiro dia — já não é fog, é o `08`.
 - **Os bugs do relatório atual** (o `sort_order` que nunca bate, as respostas vazias descartadas
   em silêncio, o estado que vive em `localStorage`): corrigem-se no novo, no antigo, ou nos dois?
   Depende do cutover.
-- **Stack e deploy do repo novo.** Agora desbloqueado pelo `04` (dados: contrato de views/RPC
-  contra `iisvudxjyuciuytlfiva`; curadoria: base própria) — ainda não afiado ao ponto de ticket.
+- ~~**Stack e deploy do repo novo.**~~ Resolvido na construção: Next.js 16 + Neon (ADR 0002),
+  Vercel `reportstudio-m4t` com password à entrada, deploy pela CLI. Código ainda sem remoto
+  (push para repo privado `MIND4TIME/reportstudio-evolution` pendente de ação do Gonçalo).
 - **Observabilidade.** O webhook já esteve 5 dias sem entregar sem ninguém dar por isso; um
   pipeline "100% automático" sem alarme é um pipeline que falha em silêncio. Inclui agora também
-  alertar sobre quebras do contrato de leitura do `04` (a view mudar de forma sem aviso). Falta
-  afiar a pergunta.
+  alertar sobre quebras do contrato de leitura do `04` (a view mudar de forma sem aviso). **Meio
+  caminho (3 nov):** há o botão "Confirmar que nenhuma resposta do Tally se perdeu" na Curadoria
+  (verificação a pedido), mas nenhum alerta ativo quando o cron falha. Falta afiar a pergunta.
 
 ## Out of scope
 
