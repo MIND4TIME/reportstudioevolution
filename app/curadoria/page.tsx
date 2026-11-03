@@ -4,8 +4,9 @@
 // ticket 03, decisão do 08): identificador sem sigla/programa/turma, e formador/datas que o
 // contrato não derivou. Uso interno M4T, sem autenticação (CLAUDE.md: sem multi-tenant).
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { BRAND } from "@/lib/brand";
 import Modal from "@/components/Modal";
 
@@ -377,6 +378,72 @@ function FormadoresSection() {
   );
 }
 
+/** Ligações: Resource Guru (para sugerir formador) e leitura do Tally (corre sozinha todos os
+ * dias às 06:30 UTC; o botão força uma leitura agora). */
+function LigacoesSection() {
+  const [rg, setRg] = useState<{ configurado: boolean; ligado: boolean; expira: string | null } | null>(null);
+  const [tally, setTally] = useState<string | null>(null);
+  const [aLer, setALer] = useState(false);
+  const params = useSearchParams();
+  const retorno =
+    params.get("rg") === "ligado" ? "Resource Guru ligado." : params.get("rg") === "erro" ? `Erro ao ligar ao Resource Guru: ${params.get("msg") ?? ""}` : null;
+
+  useEffect(() => {
+    fetch("/api/auth/resourceguru/estado")
+      .then((r) => r.json())
+      .then((d) => !d.error && setRg(d))
+      .catch(() => {});
+  }, []);
+
+  async function lerTally() {
+    setALer(true);
+    setTally(null);
+    try {
+      const r = await fetch("/api/ingest/tally").then((res) => res.json());
+      if (r.error) throw new Error(r.error);
+      setTally(
+        `${r.dryRun ? "Simulação (ingestão desligada) — " : ""}${r.formsProcessed} formulários, ${r.submissoesAposCorte ?? r.submissionsAposCorte} respostas novas, ${r.rowsWritten} linhas gravadas${r.rowsPendentesPorResolver ? `, ${r.rowsPendentesPorResolver} sem identificador` : ""}${r.errors?.length ? ` · ${r.errors.length} erros` : ""}.`,
+      );
+    } catch (e) {
+      setTally(`Erro: ${(e as Error).message}`);
+    } finally {
+      setALer(false);
+    }
+  }
+
+  return (
+    <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
+      <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Ligações</h2>
+      <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
+        <span className="text-gray-700">
+          <b>Resource Guru</b> (sugestão de formador) —{" "}
+          {!rg ? "a verificar…" : !rg.configurado ? "credenciais em falta" : rg.ligado ? "ligado" : "não ligado"}
+        </span>
+        {rg?.configurado && (
+          <a href="/api/auth/resourceguru" className="text-xs font-medium px-2 py-1 rounded-lg text-white" style={{ background: BRAND.teal }}>
+            {rg.ligado ? "Ligar de novo" : "Ligar ao Resource Guru"}
+          </a>
+        )}
+      </div>
+      {retorno && <p className="text-xs" style={{ color: BRAND.teal }}>{retorno}</p>}
+      <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
+        <span className="text-gray-700">
+          <b>Tally</b> — lido automaticamente todos os dias às 06:30 (UTC)
+        </span>
+        <button
+          onClick={lerTally}
+          disabled={aLer}
+          className="text-xs font-medium px-2 py-1 rounded-lg border disabled:opacity-50"
+          style={{ borderColor: BRAND.teal, color: BRAND.teal }}
+        >
+          {aLer ? "A ler o Tally…" : "Ler o Tally agora"}
+        </button>
+      </div>
+      {tally && <p className="text-xs text-gray-600">{tally}</p>}
+    </section>
+  );
+}
+
 export default function CuradoriaPage() {
   return (
     <main className="min-h-screen bg-gray-50 p-8">
@@ -388,6 +455,9 @@ export default function CuradoriaPage() {
           </div>
           <Link href="/" className="text-sm text-gray-400 hover:text-gray-600">← seletor</Link>
         </header>
+        <Suspense>
+          <LigacoesSection />
+        </Suspense>
         <IdentificadorSection />
         <FormadoresSection />
       </div>

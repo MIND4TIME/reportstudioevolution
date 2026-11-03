@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, upsertResponses } from "@/lib/db";
 import { listAllForms, fetchFormSubmissions, extractSubmissions } from "@/lib/tally";
 import { parseIdentifier, isUnresolved } from "@/lib/parse-identifier";
+import { COOKIE_SESSAO, tokenValido } from "@/lib/sessao";
 
 // Pull agendado ao Tally (ticket 08) — cron diário, sem webhook, sem Sheets. Descobre forms
 // sozinho (GET /forms, sem filtro de workspace) e grava respostas na base própria.
@@ -19,16 +20,23 @@ function isEnabled() {
   return process.env.RSE_INGEST_ENABLED === "true";
 }
 
-/** Endpoints de cron podem ser chamados por qualquer pessoa se a URL vazar — protege com um
- * segredo simples quando definido. Sem RSE_CRON_SECRET (dev local), não bloqueia nada. */
-function isAuthorized(req: NextRequest): boolean {
-  const secret = process.env.RSE_CRON_SECRET;
-  if (!secret) return true;
-  return req.headers.get("authorization") === `Bearer ${secret}`;
+// O pull a todos os forms pode demorar — dar margem à função na Vercel.
+export const maxDuration = 300;
+
+/** Quem pode correr o pull: o cron da Vercel (Authorization: Bearer CRON_SECRET) ou alguém com
+ * sessão na app (botão "Ler o Tally agora" no /curadoria). Sem segredo nem password (dev
+ * local), não bloqueia nada. */
+async function isAuthorized(req: NextRequest): Promise<boolean> {
+  const secret = process.env.CRON_SECRET ?? process.env.RSE_CRON_SECRET;
+  if (secret && req.headers.get("authorization") === `Bearer ${secret}`) return true;
+  const password = process.env.APP_PASSWORD;
+  if (password) return tokenValido(req.cookies.get(COOKIE_SESSAO)?.value, password);
+  // Sem password: em local (next dev) aberto, como o resto da app; em produção fechado.
+  return process.env.NODE_ENV !== "production";
 }
 
 export async function GET(req: NextRequest) {
-  if (!isAuthorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!(await isAuthorized(req))) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
   const dryRun = !isEnabled();
   const summary = {

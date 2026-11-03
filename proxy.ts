@@ -11,6 +11,9 @@ const LIVRES = ["/entrar", "/api/entrar", "/report/logo-verde.png"];
 export async function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   if (LIVRES.includes(pathname)) return NextResponse.next();
+  // Cron diário da Vercel (não tem sessão): só a ingestão do Tally, só com o CRON_SECRET.
+  const cron = process.env.CRON_SECRET;
+  if (cron && pathname === "/api/ingest/tally" && req.headers.get("authorization") === `Bearer ${cron}`) return NextResponse.next();
 
   const password = process.env.APP_PASSWORD;
   if (!password) {
