@@ -525,10 +525,13 @@ function Verificacao() {
     <div className="border-t border-gray-100 pt-3 space-y-2">
       <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
         <span className="text-gray-700">
-          <b>Verificação</b> — as respostas do Tally estão todas no ReportStudio?
+          <b>Confirmar que nenhuma resposta do Tally se perdeu</b>
+          <span className="block text-xs text-gray-500">
+            Compara, formulário a formulário, as respostas que estão no Tally com as que chegaram aqui e aparecem nos relatórios.
+          </span>
         </span>
         <button onClick={verificar} disabled={aVerificar} className="text-xs font-medium px-2 py-1 rounded-lg border disabled:opacity-50" style={{ borderColor: BRAND.teal, color: BRAND.teal }}>
-          {aVerificar ? "A verificar (≈30 s)…" : "Verificar Tally ↔ ReportStudio"}
+          {aVerificar ? "A verificar (≈30 s)…" : "Verificar agora"}
         </button>
       </div>
       {erro && <p className="text-xs text-red-500">{erro}</p>}

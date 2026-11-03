@@ -58,6 +58,8 @@ interface ReportData {
   assessment: SecaoData;
   evaluation: SecaoData;
   participantesPorTurma: { turma: string; participantes: Participante[]; mediaTurma: number | null }[];
+  /** Perguntas deste relatório por secção e formulário (botão "Perguntas"). */
+  formularios: { sec: Secao; form: string; perguntas: { question: string; numerica: boolean }[] }[];
   curadoria: {
     titulo: string | null;
     subtitulo: string | null;
@@ -77,8 +79,9 @@ type PageSpec =
   | { id: string; kind: "texto"; sec: Secao; question: string; answers: string[] }
   | { id: string; kind: "end" };
 
-/** extras = perguntas abertas fora da curadoria mostradas como exceção ("secção|pergunta"). */
-function buildPages(d: ReportData, extras: ReadonlySet<string>): PageSpec[] {
+/** extras = perguntas abertas fora das Definições mostradas neste relatório; retiradas = as que
+ * as Definições mostram mas este relatório tira ("secção|pergunta"). */
+function buildPages(d: ReportData, extras: ReadonlySet<string>, retiradas: ReadonlySet<string>): PageSpec[] {
   const pages: PageSpec[] = [];
   for (const g of d.participantesPorTurma) {
     if (g.participantes.some((p) => p.respostas.length > 0)) {
@@ -99,6 +102,7 @@ function buildPages(d: ReportData, extras: ReadonlySet<string>): PageSpec[] {
       pages.push({ id: `chart:${sec}:${t.turma}`, kind: "chart", sec, titulo: t.turma, averages: t.averages, responseCount: t.responseCount });
     }
     for (const p of s.perguntasAbertas) {
+      if (retiradas.has(`${sec}|${p.question}`)) continue;
       pages.push({ id: `texto:${sec}:${p.question}`, kind: "texto", sec, question: p.question, answers: p.answers });
     }
     for (const p of s.perguntasAbertasOcultas) {
@@ -271,6 +275,7 @@ function RelatorioConteudo() {
   const [apagadas, setApagadas] = useState<Set<string>>(new Set());
   const [resumos, setResumos] = useState<Set<string>>(new Set());
   const [extras, setExtras] = useState<Set<string>>(new Set()); // perguntas abertas mostradas por exceção
+  const [retiradas, setRetiradas] = useState<Set<string>>(new Set()); // perguntas abertas tiradas deste relatório
   const [charts, setCharts] = useState<Record<string, ChartCfg>>({});
   const [rotulos, setRotulos] = useState<Record<Secao, Record<string, string>>>({ assessment: {}, evaluation: {} });
   const [painel, setPainel] = useState<Painel | null>(null);
@@ -300,6 +305,7 @@ function RelatorioConteudo() {
           setApagadas(new Set(e.apagadas));
           setResumos(new Set(e.resumos));
           setExtras(new Set(e.extras ?? []));
+          setRetiradas(new Set(e.retiradas ?? []));
           setCharts(e.charts);
           setRotulos(e.rotulos);
           setTextosBase(e.textos);
@@ -316,7 +322,10 @@ function RelatorioConteudo() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sigla, programa, turmas.join(",")]);
 
-  const pages = useMemo(() => (data ? buildPages(data, original ? EDITS_VAZIAS_SET : extras) : []), [data, extras, original]);
+  const pages = useMemo(
+    () => (data ? buildPages(data, original ? EDITS_VAZIAS_SET : extras, original ? EDITS_VAZIAS_SET : retiradas) : []),
+    [data, extras, retiradas, original],
+  );
   const chartSpecs = useMemo(() => {
     const m = new Map<string, Extract<PageSpec, { kind: "chart" }>>();
     for (const p of pages) if (p.kind === "chart") m.set(p.id, p);
@@ -380,6 +389,7 @@ function RelatorioConteudo() {
       charts,
       rotulos,
       extras: [...extras],
+      retiradas: [...retiradas],
     };
     const assinatura = assinaturaEdits(edits);
     if (assinatura === ultimaAssinatura.current) {
@@ -470,9 +480,36 @@ function RelatorioConteudo() {
 
   const scope = scopeTemporal(data.turmasInfo);
   const pendentes = data.turmasInfo.filter((t) => t.fonte === "pendente" || !t.formador);
-  const ocultas = (["assessment", "evaluation"] as const).flatMap((sec) =>
-    data[sec].perguntasAbertasOcultas.map((p) => ({ sec, question: p.question, n: p.answers.length, chave: `${sec}|${p.question}` })),
-  );
+  // ── Botão "Perguntas": o que aparece neste relatório (sobrepõe-se às Definições só aqui) ──
+  const abertaVisivel = (sec: Secao, q: string) =>
+    data[sec].perguntasAbertas.some((p) => p.question === q) ? !retiradas.has(`${sec}|${q}`) : extras.has(`${sec}|${q}`);
+  const toggleAberta = (sec: Secao, q: string) => {
+    const k = `${sec}|${q}`;
+    const definida = data[sec].perguntasAbertas.some((p) => p.question === q);
+    const alterna = (s: Set<string>) => {
+      const n = new Set(s);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    };
+    if (definida) setRetiradas(alterna);
+    else setExtras(alterna);
+  };
+  const graficosCom = (sec: Secao, q: string) => [...chartSpecs.values()].filter((s) => s.sec === sec && s.averages.some((a) => a.question === q));
+  const numericaVisivel = (sec: Secao, q: string) => graficosCom(sec, q).some((s) => !cfgOf(s.id).excluidas.includes(q));
+  const toggleNumerica = (sec: Secao, q: string) => {
+    const mostrar = !numericaVisivel(sec, q);
+    setCharts((c) => {
+      const n = { ...c };
+      for (const s of graficosCom(sec, q)) {
+        const cfg = n[s.id] ?? cfgOf(s.id);
+        const excl = cfg.excluidas.filter((x) => x !== q);
+        n[s.id] = { ...cfg, excluidas: mostrar ? excl : [...excl, q] };
+      }
+      return n;
+    });
+  };
+  const temGraficos = (sec: Secao, q: string) => graficosCom(sec, q).length > 0;
 
   function renderPage(p: PageSpec): ReactNode {
     if (p.kind !== "texto" && apagadasV.has(p.id)) return null;
@@ -587,15 +624,6 @@ function RelatorioConteudo() {
               {data.turmas.join(", ")} · {data.responseCountGlobal} respostas
               {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
               {rg && !original && <SugestaoRg rg={rg} turmasInfo={data.turmasInfo} onUsar={usarSugestao} />}
-              {ocultas.length > 0 && !original && (
-                <>
-                  {" · "}
-                  <button onClick={() => setPainel({ tipo: "extras" })} className="underline" style={{ color: BRAND.teal }}>
-                    {ocultas.length} pergunta{ocultas.length > 1 ? "s" : ""} aberta{ocultas.length > 1 ? "s" : ""} fora das Definições
-                    {extras.size > 0 ? ` (${extras.size} mostrada${extras.size > 1 ? "s" : ""} neste relatório)` : " — mostrar neste relatório"}
-                  </button>
-                </>
-              )}
               {aviso && (
                 <span className="block" style={{ color: BRAND.teal }}>
                   {aviso}
@@ -611,6 +639,14 @@ function RelatorioConteudo() {
                   ? `Versão de ${formatDateTimeLisbon(versao.createdAt)} · ${versao.versoes} ${versao.versoes === 1 ? "versão" : "versões"}`
                   : "Sem edições guardadas"}
             </span>
+            {!original && (
+              <button
+                onClick={() => setPainel({ tipo: "extras" })}
+                className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition"
+              >
+                Perguntas
+              </button>
+            )}
             <button onClick={alternarOriginal} className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition">
               {original ? "Voltar às edições" : "Ver original"}
             </button>
@@ -655,37 +691,50 @@ function RelatorioConteudo() {
         </div>
       </DeckEditContext.Provider>
 
-      {/* Perguntas abertas fora das Definições — mostrar só neste relatório (exceção, gravada nas edições) */}
-      <Modal open={painel?.tipo === "extras"} onClose={() => setPainel(null)} title="Mostrar neste relatório" size="lg">
-        <div className="space-y-2 max-h-[60vh] overflow-auto">
+      {/* "Perguntas" — o que aparece NESTE relatório, por secção e formulário (gravado com as edições) */}
+      <Modal open={painel?.tipo === "extras"} onClose={() => setPainel(null)} title="Perguntas deste relatório" size="lg">
+        <div className="space-y-4 max-h-[65vh] overflow-auto">
           <p className="text-xs text-gray-500">
-            Perguntas abertas que as Definições deste programa não mostram. Marcar acrescenta-as só a este relatório (fica gravado ao Guardar/Exportar). Para
-            mudar a regra de todos os relatórios, usar as <a href="/definicoes" className="underline">Definições</a>.
+            Marcada = aparece. Começa como nas <a href="/definicoes" className="underline">Definições</a>; o que mudares aqui vale só para este relatório (grava ao
+            Guardar/Exportar).
           </p>
-          {ocultas.map((o) => (
-            <label key={o.chave} className="flex items-start gap-2 text-sm text-gray-700">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={extras.has(o.chave)}
-                onChange={() =>
-                  setExtras((s) => {
-                    const n = new Set(s);
-                    if (n.has(o.chave)) n.delete(o.chave);
-                    else n.add(o.chave);
-                    return n;
-                  })
-                }
-              />
-              <span>
-                {o.question}
-                <span className="text-xs text-gray-400">
-                  {" "}
-                  · {o.sec} · {o.n} resposta{o.n > 1 ? "s" : ""}
-                </span>
-              </span>
-            </label>
-          ))}
+          {(["assessment", "evaluation"] as const).map((sec) => {
+            const grupos = data.formularios.filter((f) => f.sec === sec);
+            if (grupos.length === 0) return null;
+            return (
+              <div key={sec} className="space-y-2">
+                <h3 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>
+                  {sec === "assessment" ? "Assessment" : "Avaliação"}
+                </h3>
+                {grupos.map((g) => (
+                  <div key={g.form}>
+                    <div className="text-xs font-semibold text-gray-500 mb-1">{g.form}</div>
+                    <ul className="space-y-1">
+                      {g.perguntas
+                        .filter((p) => (p.numerica ? temGraficos(sec, p.question) : true))
+                        .filter((p) => p.numerica || data[sec].perguntasAbertas.some((x) => x.question === p.question) || data[sec].perguntasAbertasOcultas.some((x) => x.question === p.question))
+                        .map((p) => (
+                          <li key={p.question}>
+                            <label className="flex items-start gap-2 text-sm text-gray-700">
+                              <input
+                                type="checkbox"
+                                className="mt-1"
+                                checked={p.numerica ? numericaVisivel(sec, p.question) : abertaVisivel(sec, p.question)}
+                                onChange={() => (p.numerica ? toggleNumerica(sec, p.question) : toggleAberta(sec, p.question))}
+                              />
+                              <span>
+                                {p.numerica ? (rotulos[sec][p.question] ?? data.curadoria.rotulos[p.question] ?? p.question) : p.question}
+                                <span className="text-xs text-gray-400"> · {p.numerica ? "gráfico" : "aberta"}</span>
+                              </span>
+                            </label>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
         </div>
       </Modal>
 

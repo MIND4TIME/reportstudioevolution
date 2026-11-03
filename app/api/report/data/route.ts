@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
   try {
     const filtroTurma = turmas.length > 0;
     const raw = (await db()`
-      select submission_id, respondent_id, turma, section, question, answer_value, answer_text
+      select submission_id, respondent_id, turma, section, question, answer_value, answer_text, tally_form_id
       from rse_responses
       where sigla = ${sigla} and programa = ${programa}
         and (${!filtroTurma} or turma = any(${turmas}))
@@ -58,6 +58,23 @@ export async function GET(req: NextRequest) {
       answerValue: r.answer_value == null ? null : Number(r.answer_value),
       answerText: r.answer_text as string | null,
     }));
+
+    // Perguntas deste relatório agrupadas por secção e formulário — para o botão "Perguntas" do
+    // relatório (escolher o que aparece). A migração e as Sheets juntam-se como "Histórico".
+    const nomesForms = new Map(
+      ((await db()`select tally_form_id, name from rse_forms`) as { tally_form_id: string; name: string }[]).map((f) => [f.tally_form_id, f.name]),
+    );
+    const formularios = new Map<string, { sec: "assessment" | "evaluation"; form: string; perguntas: Map<string, boolean> }>();
+    for (const r of raw) {
+      const sec = isSection(r.section as string | null, "evaluation") ? "evaluation" : isSection(r.section as string | null, "assessment") ? "assessment" : null;
+      if (!sec || !r.question) continue;
+      const fid = r.tally_form_id as string;
+      const form = fid === "migrado-05" || fid.startsWith("sheet:") ? "Histórico (antes de set.26)" : (nomesForms.get(fid) ?? fid);
+      const k = `${sec}|${form}`;
+      const g = formularios.get(k) ?? { sec, form, perguntas: new Map<string, boolean>() };
+      g.perguntas.set(r.question as string, (g.perguntas.get(r.question as string) ?? false) || r.answer_value != null);
+      formularios.set(k, g);
+    }
 
     const turmasNoScope = [...new Set(rows.map((r) => r.turma).filter((t): t is string => Boolean(t)))].sort();
 
@@ -151,6 +168,11 @@ export async function GET(req: NextRequest) {
       assessment: buildSection("assessment"),
       evaluation: buildSection("evaluation"),
       participantesPorTurma,
+      formularios: [...formularios.values()].map((g) => ({
+        sec: g.sec,
+        form: g.form,
+        perguntas: [...g.perguntas.entries()].map(([question, numerica]) => ({ question, numerica })),
+      })),
       curadoria: {
         titulo: config?.titulo?.trim() || null,
         subtitulo: config?.subtitulo?.trim() || null,
