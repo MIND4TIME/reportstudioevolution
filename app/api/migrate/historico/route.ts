@@ -50,6 +50,11 @@ function computeOrigem(
 }
 
 export async function GET(req: NextRequest) {
+  // Migração já feita (cutoff fixado a 14 set 2026). Em produção fica desligada — correr de novo
+  // com ?commit=1 reescreveria rse_meta.historico_cutoff. Só em local, de propósito.
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Desligado em produção — correr só em local." }, { status: 410 });
+  }
   const commit = req.nextUrl.searchParams.get("commit") === "1";
   const counts = { tally: 0, sheet_manual: 0, legacy: 0 };
   let totalRows = 0;
