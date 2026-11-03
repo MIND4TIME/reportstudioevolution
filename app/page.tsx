@@ -25,6 +25,7 @@ interface Arquivado {
   programa: string | null;
   periodo: string | null;
   created_at: string;
+  identificadores: string[]; // turmas que esta entrada esconde: "BRISA P365 T1 jan.26"
 }
 
 type AlvoArquivo = { cliente: string; programa?: string; periodo?: string };
@@ -293,14 +294,19 @@ export default function Home() {
                 {arquivados.length === 0 && <p className="text-sm text-gray-400">Nada arquivado.</p>}
                 <ul className="divide-y divide-gray-100">
                   {arquivados.map((a) => (
-                    <li key={a.id} className="flex items-center justify-between gap-3 py-2">
-                      <span className="text-sm text-gray-700">
-                        {a.cliente}
-                        {a.programa && <span className="text-gray-500"> · {a.programa}</span>}
-                        {a.periodo && <span className="text-gray-500"> · {a.periodo}</span>}
-                        <span className="text-xs text-gray-400"> — arquivado a {formatDateTimeLisbon(a.created_at)}</span>
-                      </span>
-                      <button onClick={() => desarquivar(a.id)} className="text-xs underline" style={{ color: BRAND.teal }}>
+                    <li key={a.id} className="flex items-start justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-gray-800">
+                          {a.identificadores.length > 0
+                            ? a.identificadores.join(", ")
+                            : [a.cliente, a.programa, a.periodo].filter(Boolean).join(" ")}
+                        </div>
+                        <div className="text-xs text-gray-400">
+                          Arquivado: {descreverArquivo(a)} · {formatDateTimeLisbon(a.created_at)}
+                          {a.identificadores.length === 0 && " · sem turmas com respostas"}
+                        </div>
+                      </div>
+                      <button onClick={() => desarquivar(a.id)} className="text-xs underline shrink-0" style={{ color: BRAND.teal }}>
                         Desarquivar
                       </button>
                     </li>

@@ -9,18 +9,20 @@ import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import Modal from "@/components/Modal";
 
-interface GrupoPorResolver {
+interface RespostaPorResolver {
+  chave: string;
   clientRaw: string;
-  count: number;
-  primeiraSubmissao: string | null;
-  ultimaSubmissao: string | null;
+  formulario: string | null;
+  submetidoEm: string | null;
+  seccao: string | null;
+  linhas: number;
+  nome: string | null;
 }
 
 interface IdentificadorData {
-  grupos: GrupoPorResolver[];
+  respostas: RespostaPorResolver[];
   totalLinhas: number;
-  siglasConhecidas: string[];
-  programasConhecidos: string[];
+  conhecidos: { sigla: string; programa: string; turma: string }[];
 }
 
 interface TurmaFormador {
@@ -52,14 +54,22 @@ function FonteBadge({ fonte }: { fonte: TurmaFormador["fonte"] }) {
   );
 }
 
+/** "ESTEVE P365 T3 mai.26" → sigla, programa, turma (o resto). */
+function partirIdentificador(s: string): { sigla: string; programa: string; turma: string } | null {
+  const partes = s.trim().split(/\s+/);
+  if (partes.length < 3) return null;
+  return { sigla: partes[0], programa: partes[1], turma: partes.slice(2).join(" ") };
+}
+
 function IdentificadorSection() {
   const [data, setData] = useState<IdentificadorData | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [editando, setEditando] = useState<GrupoPorResolver | null>(null);
-  const [sigla, setSigla] = useState("");
-  const [programa, setPrograma] = useState("");
-  const [turma, setTurma] = useState("");
+  const [filtro, setFiltro] = useState("");
+  const [selecionadas, setSelecionadas] = useState<string[]>([]);
+  const [aAtribuir, setAAtribuir] = useState(false);
+  const [identificador, setIdentificador] = useState("");
   const [aGuardar, setAGuardar] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
 
   function carregar() {
     fetch("/api/curadoria/identificador")
@@ -70,25 +80,28 @@ function IdentificadorSection() {
 
   useEffect(carregar, []);
 
-  function abrirEdicao(g: GrupoPorResolver) {
-    setEditando(g);
-    setSigla("");
-    setPrograma("");
-    setTurma("");
-  }
+  const visiveis = (data?.respostas ?? []).filter((r) => {
+    const q = filtro.trim().toLowerCase();
+    return !q || [r.formulario, r.nome, r.clientRaw].some((v) => v?.toLowerCase().includes(q));
+  });
+  const todasVisiveisMarcadas = visiveis.length > 0 && visiveis.every((r) => selecionadas.includes(r.chave));
+  const partes = partirIdentificador(identificador);
 
   async function guardar() {
-    if (!editando) return;
+    if (!partes || selecionadas.length === 0) return;
     setAGuardar(true);
     try {
       const r = await fetch("/api/curadoria/identificador", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientRaw: editando.clientRaw, sigla, programa, turma }),
+        body: JSON.stringify({ chaves: selecionadas, ...partes }),
       });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
-      setEditando(null);
+      setAviso(`${d.respostas} resposta${d.respostas > 1 ? "s" : ""} atribuída${d.respostas > 1 ? "s" : ""} a ${partes.sigla} ${partes.programa} ${partes.turma}.`);
+      setAAtribuir(false);
+      setSelecionadas([]);
+      setIdentificador("");
       carregar();
     } catch (e) {
       setErro((e as Error).message);
@@ -99,74 +112,128 @@ function IdentificadorSection() {
 
   return (
     <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
-      <div className="flex items-center gap-3">
-        <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Identificador por resolver</h2>
-        {data && <span className="text-xs text-gray-400">{data.grupos.length} grupos · {data.totalLinhas} linhas</span>}
+      <div className="flex items-center gap-3 flex-wrap">
+        <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Respostas sem identificador</h2>
+        {data && <span className="text-xs text-gray-400">{data.respostas.length} respostas · {data.totalLinhas} linhas</span>}
       </div>
+      <p className="text-xs text-gray-500">
+        Respostas que chegaram do Tally com o <code>?client=</code> vazio ou ilegível. Cada atribuição fica registada e é reaplicada sempre que o Tally é lido
+        de novo — não se perde.
+      </p>
       {erro && <p className="text-red-500 text-xs">{erro}</p>}
-      {!data && !erro && <p className="text-xs text-gray-400">A carregar…</p>}
-      {data && data.grupos.length === 0 && <p className="text-xs text-gray-400">Nada por resolver.</p>}
-      {data && data.grupos.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
-                <th className="py-1 pr-4">Identifier bruto</th>
-                <th className="py-1 pr-4">Linhas</th>
-                <th className="py-1 pr-4">Período</th>
-                <th className="py-1"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.grupos.map((g) => (
-                <tr key={g.clientRaw} className="border-t border-gray-100">
-                  <td className="py-1.5 pr-4 text-gray-700 font-mono text-xs">{g.clientRaw}</td>
-                  <td className="py-1.5 pr-4 text-gray-600">{g.count}</td>
-                  <td className="py-1.5 pr-4 text-gray-500 text-xs">{fmtData(g.primeiraSubmissao)} – {fmtData(g.ultimaSubmissao)}</td>
-                  <td className="py-1.5 text-right">
-                    <button
-                      onClick={() => abrirEdicao(g)}
-                      className="text-xs font-medium px-2 py-1 rounded-lg hover:opacity-90"
-                      style={{ background: BRAND.teal, color: "white" }}
-                    >
-                      Corrigir
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {aviso && (
+        <p className="text-xs" style={{ color: BRAND.teal }}>
+          {aviso}
+        </p>
       )}
-
-      <Modal open={!!editando} onClose={() => setEditando(null)} title="Corrigir identificador">
-        {editando && (
-          <div className="space-y-3">
-            <p className="text-xs text-gray-500 font-mono break-all">{editando.clientRaw}</p>
-            <label className="block text-xs text-gray-500">
-              Sigla
-              <input list="siglas" value={sigla} onChange={(e) => setSigla(e.target.value)} className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
-            </label>
-            <label className="block text-xs text-gray-500">
-              Programa
-              <input list="programas" value={programa} onChange={(e) => setPrograma(e.target.value)} className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
-            </label>
-            <label className="block text-xs text-gray-500">
-              Turma
-              <input value={turma} onChange={(e) => setTurma(e.target.value)} className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm" placeholder="ex.: T3 mai.26" />
-            </label>
-            <datalist id="siglas">{data?.siglasConhecidas.map((s) => <option key={s} value={s} />)}</datalist>
-            <datalist id="programas">{data?.programasConhecidos.map((p) => <option key={p} value={p} />)}</datalist>
+      {!data && !erro && <p className="text-xs text-gray-400">A carregar…</p>}
+      {data && data.respostas.length === 0 && <p className="text-xs text-gray-400">Nada por resolver.</p>}
+      {data && data.respostas.length > 0 && (
+        <>
+          <div className="flex items-center gap-3 flex-wrap">
+            <input
+              value={filtro}
+              onChange={(e) => setFiltro(e.target.value)}
+              placeholder="Filtrar por formulário, participante…"
+              className="w-72 px-2 py-1.5 text-sm border border-gray-200 rounded-lg"
+            />
             <button
-              onClick={guardar}
-              disabled={aGuardar || !sigla.trim() || !programa.trim() || !turma.trim()}
-              className="w-full mt-2 px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40"
+              onClick={() => setAAtribuir(true)}
+              disabled={selecionadas.length === 0}
+              className="px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40"
               style={{ background: BRAND.teal }}
             >
-              {aGuardar ? "A guardar…" : "Guardar"}
+              Atribuir {selecionadas.length > 0 ? `${selecionadas.length} selecionada${selecionadas.length > 1 ? "s" : ""}` : ""}
             </button>
           </div>
-        )}
+          <div className="overflow-x-auto max-h-[60vh] overflow-y-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-white">
+                <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
+                  <th className="py-1 pr-2">
+                    <input
+                      type="checkbox"
+                      checked={todasVisiveisMarcadas}
+                      onChange={() =>
+                        setSelecionadas((s) =>
+                          todasVisiveisMarcadas ? s.filter((c) => !visiveis.some((v) => v.chave === c)) : [...new Set([...s, ...visiveis.map((v) => v.chave)])],
+                        )
+                      }
+                    />
+                  </th>
+                  <th className="py-1 pr-4">Data</th>
+                  <th className="py-1 pr-4">Formulário</th>
+                  <th className="py-1 pr-4">Participante</th>
+                  <th className="py-1 pr-4">Secção</th>
+                  <th className="py-1 pr-4">?client=</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visiveis.map((r) => (
+                  <tr
+                    key={r.chave}
+                    className="border-t border-gray-100 cursor-pointer hover:bg-gray-50"
+                    onClick={() => setSelecionadas((s) => (s.includes(r.chave) ? s.filter((c) => c !== r.chave) : [...s, r.chave]))}
+                  >
+                    <td className="py-1.5 pr-2">
+                      <input type="checkbox" readOnly checked={selecionadas.includes(r.chave)} className="pointer-events-none" />
+                    </td>
+                    <td className="py-1.5 pr-4 text-gray-600 whitespace-nowrap">{fmtData(r.submetidoEm)}</td>
+                    <td className="py-1.5 pr-4 text-gray-700">{r.formulario ?? "—"}</td>
+                    <td className="py-1.5 pr-4 text-gray-700">{r.nome ?? <span className="text-gray-400">sem nome</span>}</td>
+                    <td className="py-1.5 pr-4 text-gray-500 text-xs">{r.seccao ?? "—"}</td>
+                    <td className="py-1.5 pr-4 text-gray-500 font-mono text-xs">{r.clientRaw}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <Modal
+        open={aAtribuir}
+        onClose={() => setAAtribuir(false)}
+        title={`Atribuir ${selecionadas.length} resposta${selecionadas.length > 1 ? "s" : ""}`}
+        footer={
+          <button
+            onClick={guardar}
+            disabled={aGuardar || !partes}
+            className="px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40"
+            style={{ background: BRAND.teal }}
+          >
+            {aGuardar ? "A guardar…" : "Atribuir"}
+          </button>
+        }
+      >
+        <div className="space-y-2">
+          <label className="block text-xs text-gray-500">
+            Identificador completo
+            <input
+              list="identificadores"
+              autoFocus
+              value={identificador}
+              onChange={(e) => setIdentificador(e.target.value)}
+              placeholder="ex.: ESTEVE P365 T3 mai.26"
+              className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+            />
+          </label>
+          <datalist id="identificadores">
+            {data?.conhecidos.map((c) => {
+              const v = `${c.sigla} ${c.programa} ${c.turma}`;
+              return <option key={v} value={v} />;
+            })}
+          </datalist>
+          <p className="text-xs text-gray-400">
+            {partes ? (
+              <>
+                Cliente <b>{partes.sigla.toUpperCase()}</b> · programa <b>{partes.programa.toUpperCase()}</b> · turma <b>{partes.turma}</b>
+              </>
+            ) : (
+              "Cliente, programa e turma, separados por espaço."
+            )}
+          </p>
+        </div>
       </Modal>
     </section>
   );

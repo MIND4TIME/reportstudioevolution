@@ -49,9 +49,26 @@ export async function upsertResponses(rows: ResponseRow[]): Promise<void> {
       answer_value numeric, answer_text text, origem text)
     on conflict (submission_id, question_id, question) do update set
       tally_form_id = excluded.tally_form_id, respondent_id = excluded.respondent_id,
-      submitted_at = excluded.submitted_at, client_raw = excluded.client_raw, sigla = excluded.sigla,
-      programa = excluded.programa, turma = excluded.turma, section = excluded.section, lang = excluded.lang,
+      submitted_at = excluded.submitted_at, client_raw = excluded.client_raw,
+      -- Um identificador vazio vindo do Tally nunca apaga o que já estava preenchido.
+      sigla = coalesce(excluded.sigla, rse_responses.sigla),
+      programa = coalesce(excluded.programa, rse_responses.programa),
+      turma = coalesce(excluded.turma, rse_responses.turma),
+      section = excluded.section, lang = excluded.lang,
       answer_value = excluded.answer_value, answer_text = excluded.answer_text,
       origem = coalesce(excluded.origem, rse_responses.origem)
   `;
+  await aplicarAtribuicoes();
+}
+
+/** Reaplica as atribuições manuais (rse_atribuicoes) — ganham sempre sobre o que veio do Tally. */
+export async function aplicarAtribuicoes(): Promise<number> {
+  const rows = await db()`
+    update rse_responses r set sigla = a.sigla, programa = a.programa, turma = a.turma
+    from rse_atribuicoes a
+    where a.chave = coalesce(r.submission_id, 'r:' || r.respondent_id)
+      and (r.sigla is distinct from a.sigla or r.programa is distinct from a.programa or r.turma is distinct from a.turma)
+    returning 1
+  `;
+  return rows.length;
 }
