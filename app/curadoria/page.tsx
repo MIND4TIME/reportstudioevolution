@@ -18,6 +18,8 @@ interface RespostaPorResolver {
   seccao: string | null;
   linhas: number;
   nome: string | null;
+  sugestao: string | null; // identificador mais comum no mesmo formulário (±30 dias)
+  sugestaoN: number;
 }
 
 interface IdentificadorData {
@@ -88,20 +90,22 @@ function IdentificadorSection() {
   const todasVisiveisMarcadas = visiveis.length > 0 && visiveis.every((r) => selecionadas.includes(r.chave));
   const partes = partirIdentificador(identificador);
 
-  async function guardar() {
-    if (!partes || selecionadas.length === 0) return;
+  /** Atribui respostas a um identificador completo ("SIGLA PROG TURMA"). */
+  async function atribuir(chaves: string[], ident: string) {
+    const p = partirIdentificador(ident);
+    if (!p || chaves.length === 0) return;
     setAGuardar(true);
     try {
       const r = await fetch("/api/curadoria/identificador", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chaves: selecionadas, ...partes }),
+        body: JSON.stringify({ chaves, ...p }),
       });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
-      setAviso(`${d.respostas} resposta${d.respostas > 1 ? "s" : ""} atribuída${d.respostas > 1 ? "s" : ""} a ${partes.sigla} ${partes.programa} ${partes.turma}.`);
+      setAviso(`${d.respostas} resposta${d.respostas > 1 ? "s" : ""} atribuída${d.respostas > 1 ? "s" : ""} a ${p.sigla} ${p.programa} ${p.turma}.`);
       setAAtribuir(false);
-      setSelecionadas([]);
+      setSelecionadas((s) => s.filter((c) => !chaves.includes(c)));
       setIdentificador("");
       carregar();
     } catch (e) {
@@ -110,6 +114,8 @@ function IdentificadorSection() {
       setAGuardar(false);
     }
   }
+
+  const guardar = () => atribuir(selecionadas, identificador);
 
   return (
     <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
@@ -167,6 +173,7 @@ function IdentificadorSection() {
                   <th className="py-1 pr-4">Participante</th>
                   <th className="py-1 pr-4">Secção</th>
                   <th className="py-1 pr-4">?client=</th>
+                  <th className="py-1 pr-4">Sugestão</th>
                 </tr>
               </thead>
               <tbody>
@@ -184,6 +191,27 @@ function IdentificadorSection() {
                     <td className="py-1.5 pr-4 text-gray-700">{r.nome ?? <span className="text-gray-400">sem nome</span>}</td>
                     <td className="py-1.5 pr-4 text-gray-500 text-xs">{r.seccao ?? "—"}</td>
                     <td className="py-1.5 pr-4 text-gray-500 font-mono text-xs">{r.clientRaw}</td>
+                    <td className="py-1.5 pr-4 text-xs whitespace-nowrap">
+                      {r.sugestao ? (
+                        <>
+                          <span className="text-gray-700" title={`${r.sugestaoN} respostas do mesmo formulário (±30 dias)`}>
+                            {r.sugestao}
+                          </span>{" "}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              atribuir([r.chave], r.sugestao!);
+                            }}
+                            className="underline"
+                            style={{ color: BRAND.teal }}
+                          >
+                            usar
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-gray-300">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

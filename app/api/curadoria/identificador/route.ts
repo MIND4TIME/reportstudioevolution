@@ -32,7 +32,29 @@ export async function GET() {
       where sigla is not null and programa is not null and turma is not null order by 1, 2, 3
     `) as { sigla: string; programa: string; turma: string }[];
 
-    return NextResponse.json({ respostas, totalLinhas: respostas.reduce((a, r) => a + r.linhas, 0), conhecidos });
+    // Sugestão por resposta: o identificador mais comum entre as respostas JÁ atribuídas do mesmo
+    // formulário, submetidas até 30 dias antes/depois. Só sugere — a atribuição é humana.
+    const sugestoes = (await db().query(
+      `with pend as (
+         select ${CHAVE} as chave, max(r.tally_form_id) as form, min(r.submitted_at) as quando
+         from rse_responses r where r.sigla is null or r.programa is null or r.turma is null group by 1
+       ), cand as (
+         select p.chave, x.sigla, x.programa, x.turma, count(distinct coalesce(x.submission_id, x.respondent_id)) as n
+         from pend p
+         -- Só formulários reais do Tally: a "Migração do histórico" e as Sheets juntam muitos forms.
+         join rse_forms f on f.tally_form_id = p.form and f.name not ilike 'Migração do histórico%' and f.tally_form_id not like 'sheet:%'
+         join rse_responses x on x.tally_form_id = p.form
+          and x.sigla is not null and x.programa is not null and x.turma is not null
+          and p.quando is not null and x.submitted_at between p.quando - interval '30 days' and p.quando + interval '30 days'
+         group by 1, 2, 3, 4
+       )
+       select distinct on (chave) chave, sigla || ' ' || programa || ' ' || turma as sugestao, n
+       from cand order by chave, n desc`,
+    )) as { chave: string; sugestao: string; n: number }[];
+    const sugPorChave = new Map(sugestoes.map((s) => [s.chave, s]));
+    const comSugestao = respostas.map((r) => ({ ...r, sugestao: sugPorChave.get(r.chave)?.sugestao ?? null, sugestaoN: sugPorChave.get(r.chave)?.n ?? 0 }));
+
+    return NextResponse.json({ respostas: comSugestao, totalLinhas: respostas.reduce((a, r) => a + r.linhas, 0), conhecidos });
   } catch (e: unknown) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
