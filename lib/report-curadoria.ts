@@ -60,10 +60,10 @@ export function ordenarPorCuradoria<T>(items: T[], question: (t: T) => string, l
     .map((x) => x.it);
 }
 
-/** Perguntas abertas curadas para (secção, programa): assessment = do programa; evaluation =
- * as gerais (programa null) + as do programa. */
+/** Perguntas abertas escolhidas: assessment = as do programa; avaliação = as gerais (programa null),
+ * iguais para todos os programas. */
 export function textQuestionKeys(tqs: TextQuestion[], tipo: "assessment" | "evaluation", programa: string): Set<string> {
   return new Set(
-    tqs.filter((t) => t.tipo === tipo && (t.programa === programa || (tipo === "evaluation" && t.programa === null))).map((t) => curadoriaKey(t.question)),
+    tqs.filter((t) => t.tipo === tipo && (tipo === "evaluation" ? t.programa === null : t.programa === programa)).map((t) => curadoriaKey(t.question)),
   );
 }

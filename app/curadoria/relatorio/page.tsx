@@ -1,8 +1,11 @@
 "use client";
 
-// Editor da curadoria do relatório, por programa: título/subtítulo do banner, "locked" (só as
-// perguntas abertas escolhidas), omitir gráficos de assessment, que perguntas abertas aparecem e
-// os rótulos curtos/ordem das perguntas numéricas. Grava nas tabelas report_* da base própria.
+// Definições do relatório — duas partes separadas:
+//  • AVALIAÇÃO (geral): igual para todos os programas — que perguntas abertas aparecem, que
+//    perguntas numéricas entram nos gráficos, rótulos/ordem.
+//  • ASSESSMENT (por programa): título/subtítulo do banner, "só as escolhidas", omitir gráficos,
+//    perguntas abertas, perguntas dos gráficos, rótulos/ordem.
+// Num relatório concreto, uma pergunta escondida aqui pode ser mostrada como exceção.
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -14,59 +17,83 @@ interface Pergunta {
   numerica: boolean;
   respostas: number;
   curada: boolean;
-  curadaGeral: boolean;
+  oculta: boolean;
   rotulo: string | null;
   ordem: number | null;
-  oculta: boolean;
 }
 
-interface Config {
+interface ConfigPrograma {
   titulo: string | null;
   subtitulo: string | null;
   locked: boolean;
   skip_assessment_charts: boolean;
 }
 
+type Separador = "avaliacao" | "assessment";
+
 const post = (body: object) =>
   fetch("/api/curadoria/relatorio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
 
-export default function CuradoriaRelatorioPage() {
+const CONFIG_VAZIA: ConfigPrograma = { titulo: "", subtitulo: "", locked: false, skip_assessment_charts: false };
+
+export default function DefinicoesPage() {
+  const [separador, setSeparador] = useState<Separador>("avaliacao");
   const [programas, setProgramas] = useState<string[]>([]);
-  const [programa, setPrograma] = useState<string>("");
-  const [config, setConfig] = useState<Config>({ titulo: "", subtitulo: "", locked: false, skip_assessment_charts: false });
+  const [programa, setPrograma] = useState("");
+  const [config, setConfig] = useState<ConfigPrograma>(CONFIG_VAZIA);
+  const [soEscolhidasAval, setSoEscolhidasAval] = useState(true);
   const [perguntas, setPerguntas] = useState<Pergunta[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
+
+  // Âmbito das regras: avaliação = geral (programa null); assessment = o programa escolhido.
+  const programaRegra = separador === "avaliacao" ? null : programa;
+
+  const carregar = useCallback((sep: Separador, prog: string) => {
+    const url = sep === "avaliacao" ? "/api/curadoria/relatorio?secao=avaliacao" : prog ? `/api/curadoria/relatorio?programa=${encodeURIComponent(prog)}` : null;
+    if (!url) return;
+    fetch(url)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.error) return setAviso(d.error);
+        if (sep === "avaliacao") setSoEscolhidasAval(d.config?.soEscolhidas ?? true);
+        else setConfig(d.config ?? CONFIG_VAZIA);
+        setPerguntas(d.perguntas ?? []);
+      });
+  }, []);
 
   useEffect(() => {
     fetch("/api/curadoria/relatorio")
       .then((r) => r.json())
       .then((d) => setProgramas(d.programas ?? []));
-  }, []);
+    carregar("avaliacao", "");
+  }, [carregar]);
 
-  const carregar = useCallback((p: string) => {
-    if (!p) return;
-    fetch(`/api/curadoria/relatorio?programa=${encodeURIComponent(p)}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.error) return setAviso(d.error);
-        setConfig(d.config ?? { titulo: "", subtitulo: "", locked: false, skip_assessment_charts: false });
-        setPerguntas(d.perguntas ?? []);
-      });
-  }, []);
+  function mudarSeparador(s: Separador) {
+    setSeparador(s);
+    setAviso(null);
+    setPerguntas([]);
+    carregar(s, programa);
+  }
 
-  async function guardarConfig() {
+  async function guardarConfigPrograma() {
     const r = await post({ acao: "config", programa, ...config });
     setAviso(r.error ?? "Programa guardado.");
   }
 
+  async function guardarConfigAvaliacao(v: boolean) {
+    setSoEscolhidasAval(v);
+    const r = await post({ acao: "config-avaliacao", soEscolhidas: v });
+    setAviso(r.error ?? "Regra da avaliação guardada (vale para todos os programas).");
+  }
+
   async function toggleTexto(p: Pergunta) {
-    const r = await post({ acao: "texto", programa, tipo: p.tipo, question: p.question, mostrar: !p.curada });
+    const r = await post({ acao: "texto", programa: programaRegra, tipo: p.tipo, question: p.question, mostrar: !p.curada });
     if (r.error) return setAviso(r.error);
-    setPerguntas((ps) => ps.map((x) => (x === p ? { ...x, curada: !x.curada } : x)));
+    setPerguntas((ps) => ps.map((x) => (x.question === p.question ? { ...x, curada: !x.curada } : x)));
   }
 
   async function toggleVisivel(p: Pergunta) {
-    const r = await post({ acao: "visivel", programa, question: p.question, mostrar: p.oculta });
+    const r = await post({ acao: "visivel", programa: programaRegra, question: p.question, mostrar: p.oculta });
     if (r.error) return setAviso(r.error);
     setPerguntas((ps) => ps.map((x) => (x.question === p.question ? { ...x, oculta: !x.oculta } : x)));
   }
@@ -80,16 +107,18 @@ export default function CuradoriaRelatorioPage() {
 
   const abertas = perguntas.filter((p) => !p.numerica);
   const numericas = perguntas.filter((p) => p.numerica);
+  const soEscolhidas = separador === "avaliacao" ? soEscolhidasAval : config.locked;
   const input = "w-full px-2 py-1.5 border border-gray-200 rounded-lg text-sm";
+  const mostrarListas = separador === "avaliacao" || Boolean(programa);
 
   return (
     <main className="min-h-screen bg-gray-50 p-8">
       <div className="max-w-5xl mx-auto space-y-5">
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Definições do relatório</h1>
             <p className="text-sm text-gray-500">
-              Que perguntas passam para o report, por programa. Num relatório concreto, qualquer pergunta escondida aqui pode ser mostrada como exceção.
+              Que perguntas passam para o report. Num relatório concreto, qualquer pergunta escondida aqui pode ser mostrada como exceção.
             </p>
           </div>
           <div className="flex gap-4 text-sm whitespace-nowrap">
@@ -98,69 +127,103 @@ export default function CuradoriaRelatorioPage() {
           </div>
         </header>
 
-        <section className="bg-white rounded-xl shadow-sm p-4 flex items-center gap-3">
-          <span className="text-sm text-gray-600">Programa</span>
-          <select
-            value={programa}
-            onChange={(e) => {
-              setPrograma(e.target.value);
-              setAviso(null);
-              carregar(e.target.value);
-            }}
-            className="px-2 py-1.5 border border-gray-200 rounded-lg text-sm"
-          >
-            <option value="">— escolher —</option>
-            {programas.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          {aviso && <span className="text-xs" style={{ color: BRAND.teal }}>{aviso}</span>}
-        </section>
+        <div className="flex gap-2">
+          {(
+            [
+              ["avaliacao", "Avaliação — geral"],
+              ["assessment", "Assessment — por programa"],
+            ] as const
+          ).map(([s, nome]) => (
+            <button
+              key={s}
+              onClick={() => mudarSeparador(s)}
+              className="px-4 py-2 rounded-lg text-sm font-medium border"
+              style={separador === s ? { background: BRAND.teal, color: "white", borderColor: BRAND.teal } : { borderColor: "#e5e7eb", color: "#4b5563", background: "white" }}
+            >
+              {nome}
+            </button>
+          ))}
+          {aviso && <span className="self-center text-xs ml-2" style={{ color: BRAND.teal }}>{aviso}</span>}
+        </div>
 
-        {programa && (
+        {separador === "avaliacao" ? (
+          <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
+            <p className="text-sm text-gray-600">
+              A avaliação da formação é a mesma em todos os programas. O que se decide aqui vale para os relatórios de <b>todos</b> os programas.
+            </p>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={soEscolhidasAval} onChange={(e) => guardarConfigAvaliacao(e.target.checked)} />
+              Só mostrar as perguntas abertas escolhidas em baixo (sem isto, aparecem todas)
+            </label>
+          </section>
+        ) : (
           <>
-            <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
-              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Banner e regras</h2>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-xs text-gray-500">
-                  Título
-                  <input className={input} value={config.titulo ?? ""} onChange={(e) => setConfig({ ...config, titulo: e.target.value })} placeholder={programa} />
-                </label>
-                <label className="text-xs text-gray-500">
-                  Subtítulo
-                  <input className={input} value={config.subtitulo ?? ""} onChange={(e) => setConfig({ ...config, subtitulo: e.target.value })} />
-                </label>
-              </div>
-              <label className="flex items-center gap-2 text-sm text-gray-700">
-                <input type="checkbox" checked={config.locked} onChange={(e) => setConfig({ ...config, locked: e.target.checked })} />
-                Só mostrar as perguntas abertas escolhidas em baixo (sem isto, aparecem todas)
-              </label>
-              <label className="flex items-center gap-2 text-sm text-gray-700">
-                <input type="checkbox" checked={config.skip_assessment_charts} onChange={(e) => setConfig({ ...config, skip_assessment_charts: e.target.checked })} />
-                Omitir os gráficos de assessment
-              </label>
-              <button onClick={guardarConfig} className="px-3 py-1.5 rounded-lg text-white text-sm font-medium" style={{ background: BRAND.teal }}>
-                Guardar
-              </button>
+            <section className="bg-white rounded-xl shadow-sm p-4 flex items-center gap-3">
+              <span className="text-sm text-gray-600">Programa</span>
+              <select
+                value={programa}
+                onChange={(e) => {
+                  setPrograma(e.target.value);
+                  setAviso(null);
+                  setPerguntas([]);
+                  carregar("assessment", e.target.value);
+                }}
+                className="px-2 py-1.5 border border-gray-200 rounded-lg text-sm"
+              >
+                <option value="">— escolher —</option>
+                {programas.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
             </section>
+            {programa && (
+              <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
+                <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Banner e regras de {programa}</h2>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-xs text-gray-500">
+                    Título
+                    <input className={input} value={config.titulo ?? ""} onChange={(e) => setConfig({ ...config, titulo: e.target.value })} placeholder={programa} />
+                  </label>
+                  <label className="text-xs text-gray-500">
+                    Subtítulo
+                    <input className={input} value={config.subtitulo ?? ""} onChange={(e) => setConfig({ ...config, subtitulo: e.target.value })} />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" checked={config.locked} onChange={(e) => setConfig({ ...config, locked: e.target.checked })} />
+                  Assessment: só mostrar as perguntas abertas escolhidas em baixo (sem isto, aparecem todas)
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" checked={config.skip_assessment_charts} onChange={(e) => setConfig({ ...config, skip_assessment_charts: e.target.checked })} />
+                  Omitir os gráficos de assessment
+                </label>
+                <button onClick={guardarConfigPrograma} className="px-3 py-1.5 rounded-lg text-white text-sm font-medium" style={{ background: BRAND.teal }}>
+                  Guardar
+                </button>
+              </section>
+            )}
+          </>
+        )}
 
+        {mostrarListas && (
+          <>
             <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
-              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Perguntas abertas</h2>
+              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>
+                Perguntas abertas — {separador === "avaliacao" ? "avaliação" : `assessment de ${programa}`}
+              </h2>
               <p className="text-xs text-gray-500">
-                Marcadas = aparecem no relatório{config.locked ? "" : " (só conta quando a regra “só as escolhidas” está ligada)"}. As “gerais” valem para todos os programas.
+                Marcadas = aparecem no relatório{soEscolhidas ? "" : " (só conta quando “só as escolhidas” está ligado)"}.
               </p>
               {abertas.length === 0 && <p className="text-xs text-gray-400">Sem perguntas abertas nos dados.</p>}
               <ul className="divide-y divide-gray-100">
                 {abertas.map((p) => (
-                  <li key={p.tipo + p.question} className="flex items-start gap-3 py-2">
-                    <input type="checkbox" className="mt-1" checked={p.curada} disabled={p.curadaGeral} onChange={() => toggleTexto(p)} />
+                  <li key={p.question} className="flex items-start gap-3 py-2">
+                    <input type="checkbox" className="mt-1" checked={p.curada} onChange={() => toggleTexto(p)} />
                     <div className="min-w-0">
                       <div className="text-sm text-gray-800">{p.question}</div>
-                      <div className="text-xs text-gray-400">
-                        {p.tipo} · {p.respostas} respostas{p.curadaGeral ? " · geral" : ""}
-                      </div>
+                      <div className="text-xs text-gray-400">{p.respostas} respostas</div>
                     </div>
                   </li>
                 ))}
@@ -168,8 +231,10 @@ export default function CuradoriaRelatorioPage() {
             </section>
 
             <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
-              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Perguntas dos gráficos</h2>
-              <p className="text-xs text-gray-500">Desmarcar “No gráfico” tira a pergunta dos gráficos deste programa. Rótulo curto e ordem gravam ao sair do campo.</p>
+              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>
+                Perguntas dos gráficos — {separador === "avaliacao" ? "avaliação" : `assessment de ${programa}`}
+              </h2>
+              <p className="text-xs text-gray-500">Desmarcar “No gráfico” tira a pergunta dos gráficos. Rótulo curto e ordem gravam ao sair do campo.</p>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
@@ -181,7 +246,7 @@ export default function CuradoriaRelatorioPage() {
                 </thead>
                 <tbody>
                   {numericas.map((p) => (
-                    <LinhaRotulo key={p.tipo + p.question} p={p} onGuardar={guardarRotulo} onVisivel={toggleVisivel} />
+                    <LinhaRotulo key={p.question} p={p} onGuardar={guardarRotulo} onVisivel={toggleVisivel} />
                   ))}
                 </tbody>
               </table>
@@ -214,7 +279,7 @@ function LinhaRotulo({
       </td>
       <td className="py-1.5 pr-3 text-gray-700">
         {p.question}
-        <span className="text-xs text-gray-400"> · {p.tipo}</span>
+        <span className="text-xs text-gray-400"> · {p.respostas} respostas</span>
       </td>
       <td className="py-1.5 pr-3">
         <input value={label} onChange={(e) => setLabel(e.target.value)} onBlur={guardar} className="w-full px-2 py-1 border border-gray-200 rounded text-sm" placeholder="(texto inteiro)" />

@@ -11,6 +11,7 @@ import {
   type RespostaRow,
 } from "@/lib/report";
 import { mergeFormadorDatas, turmaKey } from "@/lib/curadoria";
+import { lerConfigAvaliacao } from "@/lib/avaliacao-config";
 import {
   buildLabelMap,
   curadoriaKey,
@@ -60,35 +61,42 @@ export async function GET(req: NextRequest) {
 
     const turmasNoScope = [...new Set(rows.map((r) => r.turma).filter((t): t is string => Boolean(t)))].sort();
 
-    // Curadoria (report_*, base própria): título/subtítulo, rótulos + ordem, perguntas abertas.
-    const [configRows, labelRows, textRows, hiddenRows] = await Promise.all([
+    // Definições (report_*, base própria). AVALIAÇÃO = regras gerais (programa null, rse_meta.avaliacao);
+    // ASSESSMENT = regras do programa (report_program_config, programa = X).
+    const [configRows, labelRows, textRows, hiddenRows, configAvaliacao] = await Promise.all([
       db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
       db()`select question, label, sort_order from report_question_labels`,
       db()`select tipo, programa, question from report_text_questions where programa = ${programa} or programa is null`,
-      db()`select question from report_hidden_questions where programa = ${programa}`,
+      db()`select programa, question from report_hidden_questions where programa = ${programa} or programa is null`,
+      lerConfigAvaliacao(),
     ]);
-    // Definições: perguntas numéricas escondidas dos gráficos — vêm marcadas (oculta), a UI tira-as
-    // por defeito e deixa repô-las num relatório concreto, como exceção.
-    const ocultas = new Set((hiddenRows as { question: string }[]).map((h) => curadoriaKey(h.question)));
+    // Perguntas numéricas escondidas dos gráficos — vêm marcadas (oculta), a UI tira-as por defeito
+    // e deixa repô-las num relatório concreto, como exceção.
+    const ocultasDe = (geral: boolean) =>
+      new Set((hiddenRows as { programa: string | null; question: string }[]).filter((h) => (h.programa === null) === geral).map((h) => curadoriaKey(h.question)));
+    const ocultasPorSecao = { assessment: ocultasDe(false), evaluation: ocultasDe(true) };
     const config = (configRows as ProgramConfig[])[0] ?? null;
     const labels = buildLabelMap(labelRows as QuestionLabel[]);
     const locked = config?.locked ?? false;
-    const avg = (rs: RespostaRow[]) =>
-      ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels).map((a) => (ocultas.has(curadoriaKey(a.question)) ? { ...a, oculta: true } : a));
+    const avg = (rs: RespostaRow[], sec: "assessment" | "evaluation") =>
+      ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels).map((a) =>
+        ocultasPorSecao[sec].has(curadoriaKey(a.question)) ? { ...a, oculta: true } : a,
+      );
 
     function buildSection(name: "assessment" | "evaluation") {
       const secRows = rows.filter((r) => isSection(r.section, name));
       const porTurma = [...groupByTurma(secRows)].map(([turma, tRows]) => ({
         turma,
-        averages: avg(tRows),
+        averages: avg(tRows, name),
         responseCount: countSubmissions(tRows),
       }));
-      // locked (como no antigo): só as perguntas abertas curadas; senão, todas.
+      // Só as perguntas abertas escolhidas: assessment segue o "locked" do programa; avaliação a regra geral.
+      const soEscolhidas = name === "evaluation" ? configAvaliacao.soEscolhidas : locked;
       const todas = collectTextAnswers(secRows);
       const curadas = textQuestionKeys(textRows as TextQuestion[], name, programa!);
-      const perguntasAbertas = locked ? todas.filter((p) => curadas.has(curadoriaKey(p.question))) : todas;
+      const perguntasAbertas = soEscolhidas ? todas.filter((p) => curadas.has(curadoriaKey(p.question))) : todas;
       return {
-        global: { averages: avg(secRows), responseCount: countSubmissions(secRows) },
+        global: { averages: avg(secRows, name), responseCount: countSubmissions(secRows) },
         // Como no antigo: 1 gráfico por turma sempre; o Global só aparece com >1 turma (decide a UI).
         porTurma,
         perguntasAbertas,
