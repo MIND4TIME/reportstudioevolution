@@ -8,8 +8,6 @@
 // Num relatório concreto, uma pergunta escondida aqui pode ser mostrada como exceção.
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import BotaoInicio from "@/components/BotaoInicio";
 import { BRAND } from "@/lib/brand";
 
 interface Pergunta {
@@ -133,10 +131,6 @@ export default function DefinicoesPage() {
             <p className="text-sm text-gray-500">
               Que perguntas passam para o report. Num relatório concreto, qualquer pergunta escondida aqui pode ser mostrada como exceção.
             </p>
-          </div>
-          <div className="flex gap-4 text-sm whitespace-nowrap">
-            <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria</Link>
-            <BotaoInicio />
           </div>
         </header>
 

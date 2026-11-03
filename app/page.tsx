@@ -6,7 +6,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import Modal from "@/components/Modal";
 import { BRAND } from "@/lib/brand";
 
@@ -216,19 +215,6 @@ export default function Home() {
           <div>
             <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Gerar relatório</h1>
             <p className="text-sm text-gray-500">Cliente → programa → períodos → turmas.</p>
-          </div>
-          <div className="flex items-center gap-4 text-sm whitespace-nowrap">
-            <Link href="/definicoes" className="text-gray-400 hover:text-gray-600">Definições</Link>
-            <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria</Link>
-            <button
-              onClick={async () => {
-                await fetch("/api/entrar", { method: "DELETE" });
-                window.location.href = "/entrar";
-              }}
-              className="text-gray-400 hover:text-gray-600"
-            >
-              Sair
-            </button>
           </div>
         </header>
 

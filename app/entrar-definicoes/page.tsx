@@ -5,7 +5,6 @@
 import { Suspense, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { BRAND } from "@/lib/brand";
-import BotaoInicio from "@/components/BotaoInicio";
 
 function Formulario() {
   const params = useSearchParams();
@@ -54,9 +53,6 @@ function Formulario() {
       >
         {aEntrar ? "A entrar…" : "Entrar"}
       </button>
-      <div className="flex justify-center">
-        <BotaoInicio />
-      </div>
     </form>
   );
 }
