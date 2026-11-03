@@ -273,7 +273,7 @@ function FormadoresSection() {
   const [soPendentes, setSoPendentes] = useState(true);
   const [editando, setEditando] = useState<TurmaFormador | null>(null);
   const [formador, setFormador] = useState("");
-  const [lista, setLista] = useState<string[]>([]);
+  const [lista, setLista] = useState<{ sigla: string; nome: string | null }[]>([]);
   const [sessaoInicio, setSessaoInicio] = useState("");
   const [sessaoFim, setSessaoFim] = useState("");
   const [aGuardar, setAGuardar] = useState(false);
@@ -386,11 +386,12 @@ function FormadoresSection() {
               Formador
               <select value={formador} onChange={(e) => setFormador(e.target.value)} className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
                 <option value="">— por confirmar —</option>
-                {[...new Set([...lista, ...(formador ? [formador] : [])])].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
+                {lista.map((f) => (
+                  <option key={f.sigla} value={f.sigla} title={f.nome ?? undefined}>
+                    {f.sigla}
                   </option>
                 ))}
+                {formador && !lista.some((f) => f.sigla === formador) && <option value={formador}>{formador}</option>}
               </select>
               <span className="block mt-1 text-[11px] text-gray-400">
                 Falta alguém? Acrescenta em <a href="/definicoes" className="underline">Definições → Formadores</a>.

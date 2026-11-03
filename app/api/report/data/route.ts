@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { contractDB } from "@/lib/supabase";
-import { db } from "@/lib/db";
+import { db, lerFormadores } from "@/lib/db";
 import {
   computeAverages,
   countSubmissions,
@@ -164,6 +164,7 @@ export async function GET(req: NextRequest) {
       programa,
       turmas: turmasNoScope,
       turmasInfo,
+      formadores: await lerFormadores(),
       responseCountGlobal: countSubmissions(rows),
       assessment: buildSection("assessment"),
       evaluation: buildSection("evaluation"),

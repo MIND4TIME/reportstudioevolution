@@ -31,6 +31,7 @@ import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Sec
 import { exportDeckPdf, exportDeckPptx, type ChartExport } from "@/lib/export";
 import { EDITS_VAZIAS, assinaturaEdits, recolherTextos, type ChartCfg, type ReportEdits, type TextoEditado } from "@/lib/report-edits";
 import { formatDateTimeLisbon } from "@/lib/dates";
+import { paraNomeCompleto, paraSigla, type Formador } from "@/lib/formadores";
 
 // ── dados da API ───────────────────────────────────────────────────────────────────────
 interface SecaoData {
@@ -53,6 +54,8 @@ interface ReportData {
   programa: string;
   turmas: string[];
   turmasInfo: TurmaInfo[];
+  /** Definições → Formadores: sigla (vista na app) → nome completo (vai para o cliente). */
+  formadores: Formador[];
   responseCountGlobal: number;
   assessment: SecaoData;
   evaluation: SecaoData;
@@ -165,6 +168,7 @@ function PageRow({ children, toolbar }: { children: ReactNode; toolbar: ReactNod
 function SugestaoRg(props: {
   rg: { ligado: boolean; clienteRg?: string | null; turmas: { turma: string; sugestoes: { nome: string; sessoes: number }[] }[] };
   turmasInfo: { turma: string; formador: string | null }[];
+  formadores: Formador[];
   onUsar: (nome: string, turmas: string[]) => void;
 }) {
   const { rg } = props;
@@ -195,7 +199,7 @@ function SugestaoRg(props: {
     <span className="block">
       Resource Guru sugere:{" "}
       {lista.map(([nome, e], i) => {
-        const jaGravado = e.turmas.length > 0 && e.turmas.every((t) => props.turmasInfo.find((x) => x.turma === t)?.formador === nome);
+        const jaGravado = e.turmas.length > 0 && e.turmas.every((t) => props.turmasInfo.find((x) => x.turma === t)?.formador === paraSigla(nome, props.formadores));
         return (
           <span key={nome}>
             {i > 0 && " · "}
@@ -432,8 +436,9 @@ function RelatorioConteudo() {
       body: JSON.stringify({ sigla: data.sigla, programa: data.programa, turmas: alvo, formador }),
     }).then((res) => res.json());
     if (r.error) return `Erro ao gravar o formador: ${r.error}`;
-    setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (alvo.includes(t.turma) ? { ...t, formador, fonte: "override" as const } : t)) });
-    return `Formador "${formador}" gravado em ${alvo.length} turma${alvo.length > 1 ? "s" : ""}: ${alvo.join(", ")}.`;
+    const gravado: string = r.formador ?? formador; // sigla, quando o nome está nas Definições
+    setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (alvo.includes(t.turma) ? { ...t, formador: gravado, fonte: "override" as const } : t)) });
+    return `Formador "${gravado}" gravado em ${alvo.length} turma${alvo.length > 1 ? "s" : ""}: ${alvo.join(", ")}.`;
   }
 
   /** "usar" numa sugestão do Resource Guru: grava esse formador nas turmas onde é o mais booked. */
@@ -445,8 +450,9 @@ function RelatorioConteudo() {
       body: JSON.stringify({ sigla: data.sigla, programa: data.programa, turmas, formador: nome }),
     }).then((res) => res.json());
     if (r.error) return setAviso(`Erro ao gravar o formador: ${r.error}`);
-    setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (turmas.includes(t.turma) ? { ...t, formador: nome, fonte: "override" as const } : t)) });
-    setAviso(`Formador "${nome}" gravado em ${turmas.join(", ")} (sugestão do Resource Guru).`);
+    const gravado: string = r.formador ?? nome;
+    setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (turmas.includes(t.turma) ? { ...t, formador: gravado, fonte: "override" as const } : t)) });
+    setAviso(`Formador "${gravado}" gravado em ${turmas.join(", ")} (sugestão do Resource Guru).`);
   }
 
   /** Alterna para o original e volta sem perder o que não foi guardado (rascunho dos textos). */
@@ -538,7 +544,7 @@ function RelatorioConteudo() {
               titulo={data!.curadoria.titulo ?? data!.programa}
               subtitulo={data!.curadoria.subtitulo ?? ""}
               scope={scope}
-              trainers={trainers(data!.turmasInfo)}
+              trainers={paraNomeCompleto(trainers(data!.turmasInfo), data!.formadores ?? [])}
             />
           </PageRow>
         );
@@ -622,7 +628,7 @@ function RelatorioConteudo() {
             <p className="text-xs text-gray-500">
               {data.turmas.join(", ")} · {data.responseCountGlobal} respostas
               {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
-              {rg && !original && <SugestaoRg rg={rg} turmasInfo={data.turmasInfo} onUsar={usarSugestao} />}
+              {rg && !original && <SugestaoRg rg={rg} turmasInfo={data.turmasInfo} formadores={data.formadores ?? []} onUsar={usarSugestao} />}
               {aviso && (
                 <span className="block" style={{ color: BRAND.teal }}>
                   {aviso}

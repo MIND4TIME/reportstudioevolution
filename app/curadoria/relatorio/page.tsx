@@ -387,57 +387,105 @@ function LinhaRotulo({
   );
 }
 
-/** Formadores que aparecem como escolha no ecrã "Corrigir formador/datas" da Curadoria. */
+/** Formadores: sigla (o que se vê na app e se guarda na turma) + nome completo (o que vai para o cliente). */
 function ListaFormadores({ onAviso }: { onAviso: (s: string | null) => void }) {
-  const [nomes, setNomes] = useState<string[] | null>(null);
-  const [novo, setNovo] = useState("");
+  const [lista, setLista] = useState<{ sigla: string; nome: string | null }[] | null>(null);
+  const [sigla, setSigla] = useState("");
+  const [nome, setNome] = useState("");
 
   const carregar = useCallback(() => {
     fetch("/api/formadores")
       .then((r) => r.json())
-      .then((d) => (d.error ? onAviso(d.error) : setNomes(d.formadores)));
+      .then((d) => (d.error ? onAviso(d.error) : setLista(d.formadores)));
   }, [onAviso]);
   useEffect(carregar, [carregar]);
 
-  async function mudar(acao: "formador-add" | "formador-del", nome: string) {
-    const r = await post({ acao, nome });
+  async function guardar(s: string, n: string) {
+    const r = await post({ acao: "formador-guardar", sigla: s, nome: n });
     if (r.error) return onAviso(r.error);
-    onAviso(acao === "formador-add" ? `"${nome}" acrescentado.` : `"${nome}" removido da lista (as turmas que já o têm não mudam).`);
-    setNovo("");
+    onAviso(`${s.toUpperCase()} guardado.`);
     carregar();
   }
 
+  async function remover(s: string) {
+    const r = await post({ acao: "formador-del", sigla: s });
+    if (r.error) return onAviso(r.error);
+    onAviso(`${s} removido da lista (as turmas que já o têm não mudam).`);
+    carregar();
+  }
+
+  const input = "px-2 py-1.5 border border-gray-200 rounded-lg text-sm";
   return (
     <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
       <p className="text-sm text-gray-600">
-        Formadores que aparecem para escolher quando se corrige o formador de uma turma na Curadoria. Escreve o nome tal como deve aparecer no relatório.
+        A <b>sigla</b> é o que aparece na app (Curadoria, seletor). O <b>nome completo</b> é o que aparece no relatório que vai para o cliente (banner
+        &ldquo;Trainers&rdquo;).
       </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (novo.trim()) mudar("formador-add", novo.trim());
+          if (!sigla.trim()) return;
+          guardar(sigla.trim(), nome.trim());
+          setSigla("");
+          setNome("");
         }}
-        className="flex gap-2"
+        className="flex gap-2 flex-wrap"
       >
-        <input value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="ex.: Gonçalo Fidalgo" className="w-72 px-2 py-1.5 border border-gray-200 rounded-lg text-sm" />
-        <button type="submit" disabled={!novo.trim()} className="px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40" style={{ background: BRAND.teal }}>
+        <input value={sigla} onChange={(e) => setSigla(e.target.value)} placeholder="Sigla (ex.: DS)" className={`${input} w-32`} />
+        <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome completo (ex.: Dulce Silva)" className={`${input} w-72`} />
+        <button type="submit" disabled={!sigla.trim()} className="px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40" style={{ background: BRAND.teal }}>
           Acrescentar
         </button>
       </form>
-      {!nomes && <p className="text-xs text-gray-400">A carregar…</p>}
-      {nomes && nomes.length === 0 && <p className="text-xs text-gray-400">Lista vazia.</p>}
-      {nomes && nomes.length > 0 && (
-        <ul className="divide-y divide-gray-100 max-w-md">
-          {nomes.map((n) => (
-            <li key={n} className="flex items-center justify-between py-1.5 text-sm text-gray-700">
-              {n}
-              <button onClick={() => mudar("formador-del", n)} className="text-xs text-gray-400 hover:text-red-600">
-                remover
-              </button>
-            </li>
-          ))}
-        </ul>
+      {!lista && <p className="text-xs text-gray-400">A carregar…</p>}
+      {lista && lista.length === 0 && <p className="text-xs text-gray-400">Lista vazia.</p>}
+      {lista && lista.length > 0 && (
+        <table className="text-sm max-w-xl w-full">
+          <thead>
+            <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
+              <th className="py-1 pr-3 w-24">Sigla</th>
+              <th className="py-1 pr-3">Nome completo (relatório)</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map((f) => (
+              <LinhaFormador key={f.sigla} f={f} onGuardar={guardar} onRemover={remover} />
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
+  );
+}
+
+function LinhaFormador({
+  f,
+  onGuardar,
+  onRemover,
+}: {
+  f: { sigla: string; nome: string | null };
+  onGuardar: (sigla: string, nome: string) => void;
+  onRemover: (sigla: string) => void;
+}) {
+  const [nome, setNome] = useState(f.nome ?? "");
+  return (
+    <tr className="border-t border-gray-100">
+      <td className="py-1.5 pr-3 font-medium text-gray-700">{f.sigla}</td>
+      <td className="py-1.5 pr-3">
+        <input
+          value={nome}
+          onChange={(e) => setNome(e.target.value)}
+          onBlur={() => nome.trim() !== (f.nome ?? "") && onGuardar(f.sigla, nome)}
+          placeholder="falta o nome — no relatório aparece a sigla"
+          className="w-full px-2 py-1 border border-gray-200 rounded text-sm"
+        />
+      </td>
+      <td className="py-1.5 text-right">
+        <button onClick={() => onRemover(f.sigla)} className="text-xs text-gray-400 hover:text-red-600">
+          remover
+        </button>
+      </td>
+    </tr>
   );
 }

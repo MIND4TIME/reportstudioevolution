@@ -72,3 +72,8 @@ export async function aplicarAtribuicoes(): Promise<number> {
   `;
   return rows.length;
 }
+
+/** Formadores (sigla + nome completo) — Definições → Formadores. */
+export async function lerFormadores(): Promise<{ sigla: string; nome: string | null }[]> {
+  return (await db()`select sigla, nome from report_formadores order by lower(sigla)`) as { sigla: string; nome: string | null }[];
+}
