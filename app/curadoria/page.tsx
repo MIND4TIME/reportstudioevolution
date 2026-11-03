@@ -453,7 +453,10 @@ export default function CuradoriaPage() {
             <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Curadoria</h1>
             <p className="text-sm text-gray-500">Correção pontual — identificador, formador e datas que o sistema não conseguiu derivar sozinho.</p>
           </div>
-          <Link href="/" className="text-sm text-gray-400 hover:text-gray-600">← seletor</Link>
+          <div className="flex gap-4 text-sm">
+            <Link href="/curadoria/relatorio" className="text-gray-400 hover:text-gray-600">Títulos, perguntas e rótulos →</Link>
+            <Link href="/" className="text-gray-400 hover:text-gray-600">← seletor</Link>
+          </div>
         </header>
         <Suspense>
           <LigacoesSection />
