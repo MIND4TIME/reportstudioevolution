@@ -17,9 +17,19 @@ export async function GET() {
     const base = (await db()`
       select tally_form_id, submission_id, count(*)::int as linhas,
              bool_or(sigla is null or programa is null or turma is null) as sem_id,
+             bool_or(section is null) as sem_seccao,
              max(sigla) as sigla, max(programa) as programa, max(turma) as turma
       from rse_responses where submission_id is not null and (origem is null or origem = 'tally')
-      group by 1, 2`) as { tally_form_id: string; submission_id: string; linhas: number; sem_id: boolean; sigla: string | null; programa: string | null; turma: string | null }[];
+      group by 1, 2`) as {
+      tally_form_id: string;
+      submission_id: string;
+      linhas: number;
+      sem_id: boolean;
+      sem_seccao: boolean;
+      sigla: string | null;
+      programa: string | null;
+      turma: string | null;
+    }[];
     const naBase = new Map(base.map((b) => [b.submission_id, b]));
 
     const forms = await listAllForms();
@@ -39,7 +49,10 @@ export async function GET() {
         return b && b.linhas < comValor;
       });
       const semId = subs.filter((s) => naBase.get(s.submissionId)?.sem_id).length;
+      // Na base mas sem secção (nem assessment nem avaliação) = não aparece no relatório.
+      const semSeccao = subs.filter((s) => naBase.get(s.submissionId)?.sem_seccao).length;
       porForm.push({
+        semSeccao,
         form: f.name,
         tally: subs.length,
         naBase: subs.length - emFalta.length - vazias,
@@ -72,9 +85,10 @@ export async function GET() {
         emFalta: t.emFalta + f.emFalta.length,
         incompletas: t.incompletas + f.incompletas,
         semIdentificador: t.semIdentificador + f.semIdentificador,
+        semSeccao: t.semSeccao + f.semSeccao,
         respostasIgnoradas: t.respostasIgnoradas + f.respostasIgnoradas,
       }),
-      { tally: 0, naBase: 0, vazias: 0, emFalta: 0, incompletas: 0, semIdentificador: 0, respostasIgnoradas: 0 },
+      { tally: 0, naBase: 0, vazias: 0, emFalta: 0, incompletas: 0, semIdentificador: 0, semSeccao: 0, respostasIgnoradas: 0 },
     );
     return NextResponse.json({ cutoff, totais, porForm: porForm.sort((a, b) => b.emFalta.length - a.emFalta.length || b.tally - a.tally), exemplo });
   } catch (e: unknown) {

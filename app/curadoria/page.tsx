@@ -475,7 +475,7 @@ function LigacoesSection() {
 
 interface VerificacaoData {
   cutoff: string | null;
-  totais: { tally: number; naBase: number; vazias: number; emFalta: number; incompletas: number; semIdentificador: number; respostasIgnoradas: number };
+  totais: { tally: number; naBase: number; vazias: number; emFalta: number; incompletas: number; semIdentificador: number; semSeccao: number; respostasIgnoradas: number };
   porForm: {
     form: string;
     tally: number;
@@ -520,7 +520,7 @@ function Verificacao() {
     }
   }
 
-  const ok = v && v.totais.emFalta === 0 && v.totais.incompletas === 0 && v.totais.respostasIgnoradas === 0;
+  const ok = v && v.totais.emFalta === 0 && v.totais.incompletas === 0 && v.totais.respostasIgnoradas === 0 && v.totais.semSeccao === 0;
   return (
     <div className="border-t border-gray-100 pt-3 space-y-2">
       <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
@@ -537,7 +537,7 @@ function Verificacao() {
           <p style={{ color: ok ? BRAND.teal : "#b54747" }}>
             {ok ? "✓ Nada perdido." : "⚠ Há diferenças — ver tabela."} Desde {v.cutoff ? fmtData(v.cutoff) : "o início"}: {v.totais.tally} respostas no Tally ·{" "}
             {v.totais.naBase} no ReportStudio · {v.totais.vazias} vazias (sem respostas) · {v.totais.emFalta} em falta · {v.totais.incompletas} incompletas ·{" "}
-            {v.totais.respostasIgnoradas} respostas de tipos não lidos · {v.totais.semIdentificador} sem identificador (fila em cima).
+            {v.totais.respostasIgnoradas} respostas de tipos não lidos · {v.totais.semSeccao} sem secção (não aparecem no relatório) · {v.totais.semIdentificador} sem identificador (fila em cima).
           </p>
           {v.exemplo && (
             <p>

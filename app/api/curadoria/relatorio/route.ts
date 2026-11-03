@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { curadoriaKey } from "@/lib/report-curadoria";
 import { lerConfigAvaliacao } from "@/lib/avaliacao-config";
+import { eFormPadraoAvaliacao } from "@/lib/forms";
 
 // Definições do relatório (tabelas report_*, base própria). Duas partes separadas:
 //  • AVALIAÇÃO — geral, igual para todos os programas (regras guardadas com programa = null;
@@ -43,11 +44,36 @@ export async function GET(req: NextRequest) {
   const programa = sp.get("programa");
   try {
     if (sp.get("secao") === "avaliacao") {
-      const perguntas = (await db()`
-        select question, bool_or(answer_value is not null) as numerica, count(distinct coalesce(submission_id, respondent_id))::int as respostas
-        from rse_responses where lower(section) like '%evaluation%' and question is not null
-        group by 1 order by 1`) as PerguntaDados[];
-      return NextResponse.json({ config: await lerConfigAvaliacao(), perguntas: await montar(perguntas, "evaluation", null) });
+      // Por pergunta E por formulário — a UI agrupa: formulários padrão (TR avaliação [PT]/[EN]),
+      // exceções (outros forms/versões) e histórico importado (migração, Sheets).
+      const linhas = (await db()`
+        select r.question, r.tally_form_id as form_id, f.name as form, bool_or(r.answer_value is not null) as numerica,
+               count(distinct coalesce(r.submission_id, r.respondent_id))::int as respostas, max(r.submitted_at) as ultima
+        from rse_responses r join rse_forms f on f.tally_form_id = r.tally_form_id
+        where lower(r.section) like '%evaluation%' and r.question is not null
+        group by 1, 2, 3`) as { question: string; form_id: string; form: string; numerica: boolean; respostas: number; ultima: string | null }[];
+      const porPergunta = new Map<string, PerguntaDados & { forms: { id: string; respostas: number }[] }>();
+      const forms = new Map<string, { id: string; nome: string; grupo: "padrao" | "excecao" | "historico"; respostas: number; ultima: string | null }>();
+      for (const l of linhas) {
+        const p = porPergunta.get(l.question) ?? { question: l.question, numerica: false, respostas: 0, forms: [] };
+        p.numerica ||= l.numerica;
+        p.respostas += l.respostas;
+        p.forms.push({ id: l.form_id, respostas: l.respostas });
+        porPergunta.set(l.question, p);
+        const historico = l.form_id === "migrado-05" || l.form_id.startsWith("sheet:");
+        const f = forms.get(l.form_id) ?? { id: l.form_id, nome: l.form, grupo: historico ? "historico" : eFormPadraoAvaliacao(l.form) ? "padrao" : "excecao", respostas: 0, ultima: null };
+        f.respostas = Math.max(f.respostas, l.respostas);
+        const ultima = l.ultima ? new Date(l.ultima).toISOString() : null;
+        if (ultima && (!f.ultima || ultima > f.ultima)) f.ultima = ultima;
+        forms.set(l.form_id, f);
+      }
+      const perguntas = await montar([...porPergunta.values()], "evaluation", null);
+      const formsPorPergunta = new Map([...porPergunta.values()].map((p) => [p.question, p.forms]));
+      return NextResponse.json({
+        config: await lerConfigAvaliacao(),
+        perguntas: perguntas.map((p) => ({ ...p, forms: formsPorPergunta.get(p.question) ?? [] })),
+        forms: [...forms.values()].sort((a, b) => (b.ultima ?? "").localeCompare(a.ultima ?? "")),
+      });
     }
     if (!programa) {
       const rows = (await db()`

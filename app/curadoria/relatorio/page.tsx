@@ -20,6 +20,15 @@ interface Pergunta {
   oculta: boolean;
   rotulo: string | null;
   ordem: number | null;
+  forms?: { id: string; respostas: number }[]; // só na avaliação: em que formulários aparece
+}
+
+interface FormAvaliacao {
+  id: string;
+  nome: string;
+  grupo: "padrao" | "excecao" | "historico";
+  respostas: number;
+  ultima: string | null;
 }
 
 interface ConfigPrograma {
@@ -43,6 +52,7 @@ export default function DefinicoesPage() {
   const [config, setConfig] = useState<ConfigPrograma>(CONFIG_VAZIA);
   const [soEscolhidasAval, setSoEscolhidasAval] = useState(true);
   const [perguntas, setPerguntas] = useState<Pergunta[]>([]);
+  const [formsAval, setFormsAval] = useState<FormAvaliacao[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
 
   // Âmbito das regras: avaliação = geral (programa null); assessment = o programa escolhido.
@@ -55,8 +65,10 @@ export default function DefinicoesPage() {
       .then((r) => r.json())
       .then((d) => {
         if (d.error) return setAviso(d.error);
-        if (sep === "avaliacao") setSoEscolhidasAval(d.config?.soEscolhidas ?? true);
-        else setConfig(d.config ?? CONFIG_VAZIA);
+        if (sep === "avaliacao") {
+          setSoEscolhidasAval(d.config?.soEscolhidas ?? true);
+          setFormsAval(d.forms ?? []);
+        } else setConfig(d.config ?? CONFIG_VAZIA);
         setPerguntas(d.perguntas ?? []);
       });
   }, []);
@@ -207,11 +219,40 @@ export default function DefinicoesPage() {
           </>
         )}
 
-        {mostrarListas && (
+        {separador === "avaliacao" &&
+          (
+            [
+              ["padrao", "Formulários padrão", true],
+              ["excecao", "Exceções e outras versões", false],
+              ["historico", "Histórico importado (antes de set.26: migração e Google Sheets)", false],
+            ] as const
+          ).map(([grupo, titulo, aberto]) => {
+            const fs = formsAval.filter((f) => f.grupo === grupo);
+            if (fs.length === 0) return null;
+            return (
+              <section key={grupo} className="space-y-2">
+                <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>{titulo}</h2>
+                {fs.map((f) => (
+                  <BlocoForm
+                    key={f.id}
+                    form={f}
+                    aberto={aberto}
+                    perguntas={perguntas.filter((p) => p.forms?.some((x) => x.id === f.id))}
+                    soEscolhidas={soEscolhidasAval}
+                    onTexto={toggleTexto}
+                    onVisivel={toggleVisivel}
+                    onRotulo={guardarRotulo}
+                  />
+                ))}
+              </section>
+            );
+          })}
+
+        {mostrarListas && separador === "assessment" && (
           <>
             <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
               <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>
-                Perguntas abertas — {separador === "avaliacao" ? "avaliação" : `assessment de ${programa}`}
+                Perguntas abertas — assessment de {programa}
               </h2>
               <p className="text-xs text-gray-500">
                 Marcadas = aparecem no relatório{soEscolhidas ? "" : " (só conta quando “só as escolhidas” está ligado)"}.
@@ -232,7 +273,7 @@ export default function DefinicoesPage() {
 
             <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
               <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>
-                Perguntas dos gráficos — {separador === "avaliacao" ? "avaliação" : `assessment de ${programa}`}
+                Perguntas dos gráficos — assessment de {programa}
               </h2>
               <p className="text-xs text-gray-500">Desmarcar “No gráfico” tira a pergunta dos gráficos. Rótulo curto e ordem gravam ao sair do campo.</p>
               <table className="w-full text-sm">
@@ -255,6 +296,63 @@ export default function DefinicoesPage() {
         )}
       </div>
     </main>
+  );
+}
+
+/** Um formulário de avaliação: as suas perguntas e o que aparece no report. Uma pergunta que exista
+ * em vários formulários tem o mesmo estado em todos (a regra é por pergunta). */
+function BlocoForm(props: {
+  form: FormAvaliacao;
+  aberto: boolean;
+  perguntas: Pergunta[];
+  soEscolhidas: boolean;
+  onTexto: (p: Pergunta) => void;
+  onVisivel: (p: Pergunta) => void;
+  onRotulo: (p: Pergunta, label: string, ordem: string) => void;
+}) {
+  const { form, perguntas } = props;
+  const abertas = perguntas.filter((p) => !p.numerica);
+  const numericas = perguntas.filter((p) => p.numerica);
+  const abertasVisiveis = props.soEscolhidas ? abertas.filter((p) => p.curada).length : abertas.length;
+  const numericasVisiveis = numericas.filter((p) => !p.oculta).length;
+  return (
+    <details open={props.aberto} className="bg-white rounded-xl shadow-sm">
+      <summary className="cursor-pointer px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+        <span className="text-sm font-semibold text-gray-800">{form.nome}</span>
+        <span className="text-xs text-gray-500">
+          {form.respostas} respostas{form.ultima ? ` · última ${new Date(form.ultima).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}` : ""} ·{" "}
+          <b>no report:</b> {numericasVisiveis}/{numericas.length} nos gráficos · {abertasVisiveis}/{abertas.length} abertas
+        </span>
+      </summary>
+      <div className="px-4 pb-4">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
+              <th className="py-1 pr-2 w-24">No report</th>
+              <th className="py-1 pr-3">Pergunta</th>
+              <th className="py-1 pr-3 w-44">Rótulo (gráfico)</th>
+              <th className="py-1 w-16">Ordem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {numericas.map((p) => (
+              <LinhaRotulo key={"n" + p.question} p={p} onGuardar={props.onRotulo} onVisivel={props.onVisivel} />
+            ))}
+            {abertas.map((p) => (
+              <tr key={"a" + p.question} className={`border-t border-gray-100 align-top ${props.soEscolhidas && !p.curada ? "opacity-50" : ""}`}>
+                <td className="py-1.5 pr-2">
+                  <input type="checkbox" checked={p.curada} onChange={() => props.onTexto(p)} title={props.soEscolhidas ? "" : "Com “só as escolhidas” desligado aparecem todas"} />
+                </td>
+                <td className="py-1.5 pr-3 text-gray-700" colSpan={3}>
+                  {p.question}
+                  <span className="text-xs text-gray-400"> · aberta · {p.respostas} respostas</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 

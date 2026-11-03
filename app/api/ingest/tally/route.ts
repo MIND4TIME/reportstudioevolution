@@ -3,6 +3,7 @@ import { db, upsertResponses } from "@/lib/db";
 import { listAllForms, fetchFormSubmissions, extractSubmissions } from "@/lib/tally";
 import { parseIdentifier, isUnresolved } from "@/lib/parse-identifier";
 import { COOKIE_SESSAO, tokenValido } from "@/lib/sessao";
+import { inferirTipoForm, inferirLingua } from "@/lib/forms";
 
 // Pull agendado ao Tally (ticket 08) — cron diário, sem webhook, sem Sheets. Descobre forms
 // sozinho (GET /forms, sem filtro de workspace) e grava respostas na base própria.
@@ -68,11 +69,14 @@ export async function GET(req: NextRequest) {
 
     for (const form of forms) {
       try {
-        const curated = curatedByFormId.get(form.id);
+        const existente = curatedByFormId.get(form.id);
+        // Classificação à mão ganha; sem ela, deduz-se do nome (sem isto as respostas entravam
+        // sem secção e não apareciam no relatório).
+        const curated = { tipo: existente?.tipo ?? inferirTipoForm(form.name), lingua: existente?.lingua ?? inferirLingua(form.name) };
         if (!dryRun) {
           await db()`
             insert into rse_forms (tally_form_id, name, workspace_id, tipo, lingua, last_synced_at)
-            values (${form.id}, ${form.name}, ${form.workspaceId}, ${curated?.tipo ?? null}, ${curated?.lingua ?? null}, now())
+            values (${form.id}, ${form.name}, ${form.workspaceId}, ${curated.tipo}, ${curated.lingua}, now())
             on conflict (tally_form_id) do update set
               name = excluded.name, workspace_id = excluded.workspace_id, tipo = excluded.tipo,
               lingua = excluded.lingua, last_synced_at = excluded.last_synced_at
@@ -98,8 +102,8 @@ export async function GET(req: NextRequest) {
             sigla: parsed.sigla,
             programa: parsed.programa,
             turma: parsed.turma,
-            section: curated?.tipo ?? null,
-            lang: curated?.lingua ?? null,
+            section: curated.tipo,
+            lang: curated.lingua,
             question_id: a.questionId,
             question: a.question,
             answer_value: a.answerValue,
