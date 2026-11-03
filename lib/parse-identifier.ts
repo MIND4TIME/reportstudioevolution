@@ -12,6 +12,8 @@ export interface ParsedIdentifier {
 /** Remove caracteres de controlo/formatação Unicode (ex: U+0016) que \s não apanha, colapsa espaços. */
 function normalizeWhitespace(input: string): string {
   return input
+    // Espaço mal codificado no link do ?client= ("T4%3jun. 26", "T5%7jul. 26", "%20").
+    .replace(/%20|%[0-9A-Fa-f](?![0-9A-Fa-f])/g, " ")
     .replace(/[\p{Cc}\p{Cf}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
