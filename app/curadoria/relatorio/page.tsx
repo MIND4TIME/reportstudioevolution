@@ -37,7 +37,7 @@ interface ConfigPrograma {
   skip_assessment_charts: boolean;
 }
 
-type Separador = "avaliacao" | "assessment";
+type Separador = "avaliacao" | "assessment" | "formadores";
 
 const post = (body: object) =>
   fetch("/api/curadoria/relatorio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -83,7 +83,7 @@ export default function DefinicoesPage() {
     setSeparador(s);
     setAviso(null);
     setPerguntas([]);
-    carregar(s, programa);
+    if (s !== "formadores") carregar(s, programa);
   }
 
   async function guardarConfigPrograma() {
@@ -139,6 +139,7 @@ export default function DefinicoesPage() {
             [
               ["avaliacao", "Avaliação — geral"],
               ["assessment", "Assessment — por programa"],
+              ["formadores", "Formadores"],
             ] as const
           ).map(([s, nome]) => (
             <button
@@ -153,7 +154,9 @@ export default function DefinicoesPage() {
           {aviso && <span className="self-center text-xs ml-2" style={{ color: BRAND.teal }}>{aviso}</span>}
         </div>
 
-        {separador === "avaliacao" ? (
+        {separador === "formadores" ? (
+          <ListaFormadores onAviso={setAviso} />
+        ) : separador === "avaliacao" ? (
           <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
             <p className="text-sm text-gray-600">
               A avaliação da formação é a mesma em todos os programas. O que se decide aqui vale para os relatórios de <b>todos</b> os programas.
@@ -381,5 +384,60 @@ function LinhaRotulo({
         <input value={ordem} onChange={(e) => setOrdem(e.target.value)} onBlur={guardar} inputMode="numeric" className="w-full px-2 py-1 border border-gray-200 rounded text-sm" />
       </td>
     </tr>
+  );
+}
+
+/** Formadores que aparecem como escolha no ecrã "Corrigir formador/datas" da Curadoria. */
+function ListaFormadores({ onAviso }: { onAviso: (s: string | null) => void }) {
+  const [nomes, setNomes] = useState<string[] | null>(null);
+  const [novo, setNovo] = useState("");
+
+  const carregar = useCallback(() => {
+    fetch("/api/formadores")
+      .then((r) => r.json())
+      .then((d) => (d.error ? onAviso(d.error) : setNomes(d.formadores)));
+  }, [onAviso]);
+  useEffect(carregar, [carregar]);
+
+  async function mudar(acao: "formador-add" | "formador-del", nome: string) {
+    const r = await post({ acao, nome });
+    if (r.error) return onAviso(r.error);
+    onAviso(acao === "formador-add" ? `"${nome}" acrescentado.` : `"${nome}" removido da lista (as turmas que já o têm não mudam).`);
+    setNovo("");
+    carregar();
+  }
+
+  return (
+    <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
+      <p className="text-sm text-gray-600">
+        Formadores que aparecem para escolher quando se corrige o formador de uma turma na Curadoria. Escreve o nome tal como deve aparecer no relatório.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (novo.trim()) mudar("formador-add", novo.trim());
+        }}
+        className="flex gap-2"
+      >
+        <input value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="ex.: Gonçalo Fidalgo" className="w-72 px-2 py-1.5 border border-gray-200 rounded-lg text-sm" />
+        <button type="submit" disabled={!novo.trim()} className="px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40" style={{ background: BRAND.teal }}>
+          Acrescentar
+        </button>
+      </form>
+      {!nomes && <p className="text-xs text-gray-400">A carregar…</p>}
+      {nomes && nomes.length === 0 && <p className="text-xs text-gray-400">Lista vazia.</p>}
+      {nomes && nomes.length > 0 && (
+        <ul className="divide-y divide-gray-100 max-w-md">
+          {nomes.map((n) => (
+            <li key={n} className="flex items-center justify-between py-1.5 text-sm text-gray-700">
+              {n}
+              <button onClick={() => mudar("formador-del", n)} className="text-xs text-gray-400 hover:text-red-600">
+                remover
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

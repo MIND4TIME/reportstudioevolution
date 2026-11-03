@@ -100,7 +100,8 @@ type Corpo =
   | { acao: "config-avaliacao"; soEscolhidas: boolean }
   | { acao: "texto"; programa: string | null; tipo: "assessment" | "evaluation"; question: string; mostrar: boolean }
   | { acao: "rotulo"; question: string; label: string | null; ordem: number | null }
-  | { acao: "visivel"; programa: string | null; question: string; mostrar: boolean };
+  | { acao: "visivel"; programa: string | null; question: string; mostrar: boolean }
+  | { acao: "formador-add" | "formador-del"; nome: string };
 
 export async function POST(req: NextRequest) {
   const b = (await req.json().catch(() => null)) as Corpo | null;
@@ -140,6 +141,12 @@ export async function POST(req: NextRequest) {
       const alvo = existentes.find((e) => curadoriaKey(e.question) === curadoriaKey(b.question));
       if (alvo) await db()`update report_question_labels set label = ${b.label?.trim() || null}, sort_order = ${b.ordem}, updated_at = now() where id = ${alvo.id}`;
       else await db()`insert into report_question_labels (question, label, sort_order) values (${b.question}, ${b.label?.trim() || null}, ${b.ordem})`;
+    } else if (b.acao === "formador-add" || b.acao === "formador-del") {
+      // Lista de formadores escolhíveis. Remover da lista não mexe nas turmas que já o têm.
+      const nome = b.nome?.trim();
+      if (!nome) return NextResponse.json({ error: "nome obrigatório" }, { status: 400 });
+      if (b.acao === "formador-add") await db()`insert into report_formadores (nome) values (${nome}) on conflict (nome) do nothing`;
+      else await db()`delete from report_formadores where nome = ${nome}`;
     } else {
       return NextResponse.json({ error: "ação desconhecida" }, { status: 400 });
     }

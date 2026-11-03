@@ -273,6 +273,7 @@ function FormadoresSection() {
   const [soPendentes, setSoPendentes] = useState(true);
   const [editando, setEditando] = useState<TurmaFormador | null>(null);
   const [formador, setFormador] = useState("");
+  const [lista, setLista] = useState<string[]>([]);
   const [sessaoInicio, setSessaoInicio] = useState("");
   const [sessaoFim, setSessaoFim] = useState("");
   const [aGuardar, setAGuardar] = useState(false);
@@ -285,6 +286,12 @@ function FormadoresSection() {
   }
 
   useEffect(carregar, []);
+  useEffect(() => {
+    fetch("/api/formadores")
+      .then((r) => r.json())
+      .then((d) => setLista(d.formadores ?? []))
+      .catch(() => {});
+  }, []);
 
   function abrirEdicao(t: TurmaFormador) {
     setEditando(t);
@@ -377,7 +384,17 @@ function FormadoresSection() {
             <p className="text-xs text-gray-500">{editando.sigla} — {editando.programa} — {editando.turma}</p>
             <label className="block text-xs text-gray-500">
               Formador
-              <input value={formador} onChange={(e) => setFormador(e.target.value)} className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+              <select value={formador} onChange={(e) => setFormador(e.target.value)} className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+                <option value="">— por confirmar —</option>
+                {[...new Set([...lista, ...(formador ? [formador] : [])])].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+              <span className="block mt-1 text-[11px] text-gray-400">
+                Falta alguém? Acrescenta em <a href="/definicoes" className="underline">Definições → Formadores</a>.
+              </span>
             </label>
             <div className="flex gap-2">
               <label className="block text-xs text-gray-500 flex-1">
