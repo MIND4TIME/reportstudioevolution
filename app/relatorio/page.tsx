@@ -38,7 +38,7 @@ interface SecaoData {
   global: { averages: QuestionAverage[]; responseCount: number };
   porTurma: { turma: string; averages: QuestionAverage[]; responseCount: number }[];
   perguntasAbertas: { question: string; answers: string[] }[];
-  perguntasAbertasOcultas: string[]; // escondidas pela curadoria (programa locked)
+  perguntasAbertasOcultas: { question: string; answers: string[] }[]; // fora da curadoria (podem entrar como exceção)
 }
 
 interface TurmaInfo {
@@ -77,7 +77,8 @@ type PageSpec =
   | { id: string; kind: "texto"; sec: Secao; question: string; answers: string[] }
   | { id: string; kind: "end" };
 
-function buildPages(d: ReportData): PageSpec[] {
+/** extras = perguntas abertas fora da curadoria mostradas como exceção ("secção|pergunta"). */
+function buildPages(d: ReportData, extras: ReadonlySet<string>): PageSpec[] {
   const pages: PageSpec[] = [];
   for (const g of d.participantesPorTurma) {
     if (g.participantes.some((p) => p.respostas.length > 0)) {
@@ -100,6 +101,9 @@ function buildPages(d: ReportData): PageSpec[] {
     for (const p of s.perguntasAbertas) {
       pages.push({ id: `texto:${sec}:${p.question}`, kind: "texto", sec, question: p.question, answers: p.answers });
     }
+    for (const p of s.perguntasAbertasOcultas) {
+      if (extras.has(`${sec}|${p.question}`)) pages.push({ id: `texto:${sec}:${p.question}`, kind: "texto", sec, question: p.question, answers: p.answers });
+    }
   }
   pages.push({ id: "end", kind: "end" });
   return pages;
@@ -108,16 +112,19 @@ function buildPages(d: ReportData): PageSpec[] {
 // ── estado de edição dos gráficos ──────────────────────────────────────────────────────
 const EDITS_VAZIAS_SET: ReadonlySet<string> = new Set();
 
-function cfgDefault(sec: Secao): ChartCfg {
+/** Por defeito ficam de fora as perguntas escondidas nas Definições (voltam em "Selecionar perguntas"). */
+function cfgDefault(sec: Secao, averages: QuestionAverage[] = []): ChartCfg {
+  const excluidas = averages.filter((a) => a.oculta).map((a) => a.question);
   return sec === "evaluation"
-    ? { orientacao: "horizontal", barWidth: 35, excluidas: [], cores: {} }
-    : { orientacao: "vertical", barWidth: 30, excluidas: [], cores: {} };
+    ? { orientacao: "horizontal", barWidth: 35, excluidas, cores: {} }
+    : { orientacao: "vertical", barWidth: 30, excluidas, cores: {} };
 }
 
 type Painel =
   | { tipo: "apagar"; pageId: string }
   | { tipo: "cor"; pageId: string; question: string }
   | { tipo: "rotulos"; pageId: string }
+  | { tipo: "extras" }
   | { tipo: "perguntas"; pageId: string }
   | { tipo: "largura"; pageId: string };
 
@@ -263,6 +270,7 @@ function RelatorioConteudo() {
   const [exportando, setExportando] = useState<"pdf" | "pptx" | null>(null);
   const [apagadas, setApagadas] = useState<Set<string>>(new Set());
   const [resumos, setResumos] = useState<Set<string>>(new Set());
+  const [extras, setExtras] = useState<Set<string>>(new Set()); // perguntas abertas mostradas por exceção
   const [charts, setCharts] = useState<Record<string, ChartCfg>>({});
   const [rotulos, setRotulos] = useState<Record<Secao, Record<string, string>>>({ assessment: {}, evaluation: {} });
   const [painel, setPainel] = useState<Painel | null>(null);
@@ -291,6 +299,7 @@ function RelatorioConteudo() {
           const e = ed.edits as ReportEdits;
           setApagadas(new Set(e.apagadas));
           setResumos(new Set(e.resumos));
+          setExtras(new Set(e.extras ?? []));
           setCharts(e.charts);
           setRotulos(e.rotulos);
           setTextosBase(e.textos);
@@ -307,7 +316,7 @@ function RelatorioConteudo() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sigla, programa, turmas.join(",")]);
 
-  const pages = useMemo(() => (data ? buildPages(data) : []), [data]);
+  const pages = useMemo(() => (data ? buildPages(data, original ? EDITS_VAZIAS_SET : extras) : []), [data, extras, original]);
   const chartSpecs = useMemo(() => {
     const m = new Map<string, Extract<PageSpec, { kind: "chart" }>>();
     for (const p of pages) if (p.kind === "chart") m.set(p.id, p);
@@ -320,7 +329,13 @@ function RelatorioConteudo() {
   const rotulosV = original ? EDITS_VAZIAS.rotulos : rotulos;
   const chartsV = original ? EDITS_VAZIAS.charts : charts;
 
-  const cfgOf = useCallback((pageId: string): ChartCfg => chartsV[pageId] ?? cfgDefault(chartSpecs.get(pageId)?.sec ?? "assessment"), [chartsV, chartSpecs]);
+  const cfgOf = useCallback(
+    (pageId: string): ChartCfg => {
+      const spec = chartSpecs.get(pageId);
+      return chartsV[pageId] ?? cfgDefault(spec?.sec ?? "assessment", spec?.averages);
+    },
+    [chartsV, chartSpecs],
+  );
   const setCfg = (pageId: string, patch: Partial<ChartCfg>) => setCharts((c) => ({ ...c, [pageId]: { ...cfgOf(pageId), ...patch } }));
 
   const barsOf = useCallback(
@@ -364,6 +379,7 @@ function RelatorioConteudo() {
       resumos: [...resumos],
       charts,
       rotulos,
+      extras: [...extras],
     };
     const assinatura = assinaturaEdits(edits);
     if (assinatura === ultimaAssinatura.current) {
@@ -454,7 +470,9 @@ function RelatorioConteudo() {
 
   const scope = scopeTemporal(data.turmasInfo);
   const pendentes = data.turmasInfo.filter((t) => t.fonte === "pendente" || !t.formador);
-  const ocultas = [...data.assessment.perguntasAbertasOcultas, ...data.evaluation.perguntasAbertasOcultas];
+  const ocultas = (["assessment", "evaluation"] as const).flatMap((sec) =>
+    data[sec].perguntasAbertasOcultas.map((p) => ({ sec, question: p.question, n: p.answers.length, chave: `${sec}|${p.question}` })),
+  );
 
   function renderPage(p: PageSpec): ReactNode {
     if (p.kind !== "texto" && apagadasV.has(p.id)) return null;
@@ -554,7 +572,7 @@ function RelatorioConteudo() {
     }
   }
 
-  const painelSpec = painel && painel.tipo !== "apagar" ? chartSpecs.get(painel.pageId) : undefined;
+  const painelSpec = painel && "pageId" in painel && painel.tipo !== "apagar" ? chartSpecs.get(painel.pageId) : undefined;
 
   return (
     <>
@@ -569,11 +587,14 @@ function RelatorioConteudo() {
               {data.turmas.join(", ")} · {data.responseCountGlobal} respostas
               {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
               {rg && !original && <SugestaoRg rg={rg} turmasInfo={data.turmasInfo} onUsar={usarSugestao} />}
-              {ocultas.length > 0 && (
-                <span className="text-gray-400" title={ocultas.join("\n")}>
-                  {" "}
-                  · {ocultas.length} pergunta{ocultas.length > 1 ? "s" : ""} aberta{ocultas.length > 1 ? "s" : ""} fora da curadoria (passar o rato para ver)
-                </span>
+              {ocultas.length > 0 && !original && (
+                <>
+                  {" · "}
+                  <button onClick={() => setPainel({ tipo: "extras" })} className="underline" style={{ color: BRAND.teal }}>
+                    {ocultas.length} pergunta{ocultas.length > 1 ? "s" : ""} aberta{ocultas.length > 1 ? "s" : ""} fora das Definições
+                    {extras.size > 0 ? ` (${extras.size} mostrada${extras.size > 1 ? "s" : ""} neste relatório)` : " — mostrar neste relatório"}
+                  </button>
+                </>
               )}
               {aviso && (
                 <span className="block" style={{ color: BRAND.teal }}>
@@ -634,6 +655,40 @@ function RelatorioConteudo() {
         </div>
       </DeckEditContext.Provider>
 
+      {/* Perguntas abertas fora das Definições — mostrar só neste relatório (exceção, gravada nas edições) */}
+      <Modal open={painel?.tipo === "extras"} onClose={() => setPainel(null)} title="Mostrar neste relatório" size="lg">
+        <div className="space-y-2 max-h-[60vh] overflow-auto">
+          <p className="text-xs text-gray-500">
+            Perguntas abertas que as Definições deste programa não mostram. Marcar acrescenta-as só a este relatório (fica gravado ao Guardar/Exportar). Para
+            mudar a regra de todos os relatórios, usar as <a href="/definicoes" className="underline">Definições</a>.
+          </p>
+          {ocultas.map((o) => (
+            <label key={o.chave} className="flex items-start gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={extras.has(o.chave)}
+                onChange={() =>
+                  setExtras((s) => {
+                    const n = new Set(s);
+                    if (n.has(o.chave)) n.delete(o.chave);
+                    else n.add(o.chave);
+                    return n;
+                  })
+                }
+              />
+              <span>
+                {o.question}
+                <span className="text-xs text-gray-400">
+                  {" "}
+                  · {o.sec} · {o.n} resposta{o.n > 1 ? "s" : ""}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </Modal>
+
       {/* Apagar página */}
       <Modal
         open={painel?.tipo === "apagar"}
@@ -645,7 +700,7 @@ function RelatorioConteudo() {
             <button onClick={() => setPainel(null)} className="px-3 py-1.5 text-sm text-gray-600">Cancelar</button>
             <button
               onClick={() => {
-                if (painel) apagar(painel.pageId);
+                if (painel?.tipo === "apagar") apagar(painel.pageId);
                 setPainel(null);
               }}
               className="px-3 py-1.5 rounded-lg text-sm text-white bg-red-600 hover:bg-red-700"
@@ -776,7 +831,7 @@ function RelatorioConteudo() {
                 const w = cfgOf(painel.pageId).barWidth;
                 setCharts((c) => {
                   const n = { ...c };
-                  for (const [id, s] of chartSpecs) if (s.sec === painelSpec.sec) n[id] = { ...(n[id] ?? cfgDefault(s.sec)), barWidth: w };
+                  for (const [id, s] of chartSpecs) if (s.sec === painelSpec.sec) n[id] = { ...(n[id] ?? cfgDefault(s.sec, s.averages)), barWidth: w };
                   return n;
                 });
               }}

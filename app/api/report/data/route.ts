@@ -61,15 +61,20 @@ export async function GET(req: NextRequest) {
     const turmasNoScope = [...new Set(rows.map((r) => r.turma).filter((t): t is string => Boolean(t)))].sort();
 
     // Curadoria (report_*, base própria): título/subtítulo, rótulos + ordem, perguntas abertas.
-    const [configRows, labelRows, textRows] = await Promise.all([
+    const [configRows, labelRows, textRows, hiddenRows] = await Promise.all([
       db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
       db()`select question, label, sort_order from report_question_labels`,
       db()`select tipo, programa, question from report_text_questions where programa = ${programa} or programa is null`,
+      db()`select question from report_hidden_questions where programa = ${programa}`,
     ]);
+    // Definições: perguntas numéricas escondidas dos gráficos — vêm marcadas (oculta), a UI tira-as
+    // por defeito e deixa repô-las num relatório concreto, como exceção.
+    const ocultas = new Set((hiddenRows as { question: string }[]).map((h) => curadoriaKey(h.question)));
     const config = (configRows as ProgramConfig[])[0] ?? null;
     const labels = buildLabelMap(labelRows as QuestionLabel[]);
     const locked = config?.locked ?? false;
-    const avg = (rs: RespostaRow[]) => ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels);
+    const avg = (rs: RespostaRow[]) =>
+      ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels).map((a) => (ocultas.has(curadoriaKey(a.question)) ? { ...a, oculta: true } : a));
 
     function buildSection(name: "assessment" | "evaluation") {
       const secRows = rows.filter((r) => isSection(r.section, name));
@@ -87,7 +92,8 @@ export async function GET(req: NextRequest) {
         // Como no antigo: 1 gráfico por turma sempre; o Global só aparece com >1 turma (decide a UI).
         porTurma,
         perguntasAbertas,
-        perguntasAbertasOcultas: todas.filter((p) => !perguntasAbertas.includes(p)).map((p) => p.question),
+        // Fora da curadoria, com as respostas — o relatório pode acrescentá-las como exceção.
+        perguntasAbertasOcultas: todas.filter((p) => !perguntasAbertas.includes(p)),
       };
     }
 

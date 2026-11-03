@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
         union select programa from report_program_config order by 1`) as { programa: string }[];
       return NextResponse.json({ programas: rows.map((r) => r.programa) });
     }
-    const [config, curadas, rotulos, perguntas] = await Promise.all([
+    const [config, curadas, rotulos, perguntas, ocultas] = await Promise.all([
       db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
       db()`select tipo, programa, question from report_text_questions where programa = ${programa} or programa is null`,
       db()`select question, label, sort_order from report_question_labels`,
@@ -27,13 +27,22 @@ export async function GET(req: NextRequest) {
                bool_or(answer_value is not null) as numerica, count(distinct coalesce(submission_id, respondent_id))::int as respostas
         from rse_responses where programa = ${programa} and question is not null
         group by 1, 2 order by 1, 2`,
+      db()`select question from report_hidden_questions where programa = ${programa}`,
     ]);
+    const ocultasKeys = new Set((ocultas as { question: string }[]).map((o) => curadoriaKey(o.question)));
     const curadasKeys = new Map((curadas as { tipo: string; programa: string | null; question: string }[]).map((c) => [`${c.tipo}|${curadoriaKey(c.question)}`, c]));
     const rotulosMap = new Map((rotulos as { question: string; label: string | null; sort_order: number | null }[]).map((r) => [curadoriaKey(r.question), r]));
     const lista = (perguntas as { tipo: string; question: string; numerica: boolean; respostas: number }[]).map((p) => {
       const cur = curadasKeys.get(`${p.tipo}|${curadoriaKey(p.question)}`);
       const rot = rotulosMap.get(curadoriaKey(p.question));
-      return { ...p, curada: Boolean(cur), curadaGeral: cur?.programa === null, rotulo: rot?.label ?? null, ordem: rot?.sort_order ?? null };
+      return {
+        ...p,
+        curada: Boolean(cur),
+        curadaGeral: cur?.programa === null,
+        rotulo: rot?.label ?? null,
+        ordem: rot?.sort_order ?? null,
+        oculta: ocultasKeys.has(curadoriaKey(p.question)),
+      };
     });
     return NextResponse.json({ config: config[0] ?? null, perguntas: lista });
   } catch (e: unknown) {
@@ -44,7 +53,8 @@ export async function GET(req: NextRequest) {
 type Corpo =
   | { acao: "config"; programa: string; titulo?: string; subtitulo?: string; locked?: boolean; skip_assessment_charts?: boolean }
   | { acao: "texto"; programa: string; tipo: "assessment" | "evaluation"; question: string; mostrar: boolean }
-  | { acao: "rotulo"; question: string; label: string | null; ordem: number | null };
+  | { acao: "rotulo"; question: string; label: string | null; ordem: number | null }
+  | { acao: "visivel"; programa: string; question: string; mostrar: boolean };
 
 export async function POST(req: NextRequest) {
   const b = (await req.json().catch(() => null)) as Corpo | null;
@@ -75,6 +85,16 @@ export async function POST(req: NextRequest) {
       const alvo = existentes.find((e) => curadoriaKey(e.question) === curadoriaKey(b.question));
       if (alvo) await db()`update report_question_labels set label = ${b.label?.trim() || null}, sort_order = ${b.ordem}, updated_at = now() where id = ${alvo.id}`;
       else await db()`insert into report_question_labels (question, label, sort_order) values (${b.question}, ${b.label?.trim() || null}, ${b.ordem})`;
+    } else if (b.acao === "visivel") {
+      if (b.mostrar) {
+        const todas = (await db()`select id, question from report_hidden_questions where programa = ${b.programa}`) as { id: string; question: string }[];
+        for (const t of todas.filter((t) => curadoriaKey(t.question) === curadoriaKey(b.question))) {
+          await db()`delete from report_hidden_questions where id = ${t.id}`;
+        }
+      } else {
+        await db()`insert into report_hidden_questions (programa, question) values (${b.programa}, ${b.question})
+                   on conflict (programa, question) do nothing`;
+      }
     } else {
       return NextResponse.json({ error: "ação desconhecida" }, { status: 400 });
     }

@@ -17,6 +17,7 @@ interface Pergunta {
   curadaGeral: boolean;
   rotulo: string | null;
   ordem: number | null;
+  oculta: boolean;
 }
 
 interface Config {
@@ -64,6 +65,12 @@ export default function CuradoriaRelatorioPage() {
     setPerguntas((ps) => ps.map((x) => (x === p ? { ...x, curada: !x.curada } : x)));
   }
 
+  async function toggleVisivel(p: Pergunta) {
+    const r = await post({ acao: "visivel", programa, question: p.question, mostrar: p.oculta });
+    if (r.error) return setAviso(r.error);
+    setPerguntas((ps) => ps.map((x) => (x.question === p.question ? { ...x, oculta: !x.oculta } : x)));
+  }
+
   async function guardarRotulo(p: Pergunta, label: string, ordem: string) {
     const n = ordem.trim() === "" ? null : Number(ordem);
     const r = await post({ acao: "rotulo", question: p.question, label, ordem: Number.isFinite(n) ? n : null });
@@ -80,10 +87,15 @@ export default function CuradoriaRelatorioPage() {
       <div className="max-w-5xl mx-auto space-y-5">
         <header className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Curadoria do relatório</h1>
-            <p className="text-sm text-gray-500">Título, perguntas abertas e rótulos — por programa.</p>
+            <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>Definições do relatório</h1>
+            <p className="text-sm text-gray-500">
+              Que perguntas passam para o report, por programa. Num relatório concreto, qualquer pergunta escondida aqui pode ser mostrada como exceção.
+            </p>
           </div>
-          <Link href="/curadoria" className="text-sm text-gray-400 hover:text-gray-600">← curadoria</Link>
+          <div className="flex gap-4 text-sm whitespace-nowrap">
+            <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria</Link>
+            <Link href="/" className="text-gray-400 hover:text-gray-600">← seletor</Link>
+          </div>
         </header>
 
         <section className="bg-white rounded-xl shadow-sm p-4 flex items-center gap-3">
@@ -156,11 +168,12 @@ export default function CuradoriaRelatorioPage() {
             </section>
 
             <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
-              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Rótulos dos gráficos</h2>
-              <p className="text-xs text-gray-500">Rótulo curto e ordem de cada pergunta numérica. Sair do campo grava.</p>
+              <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>Perguntas dos gráficos</h2>
+              <p className="text-xs text-gray-500">Desmarcar “No gráfico” tira a pergunta dos gráficos deste programa. Rótulo curto e ordem gravam ao sair do campo.</p>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
+                    <th className="py-1 pr-2 w-20">No gráfico</th>
                     <th className="py-1 pr-3">Pergunta</th>
                     <th className="py-1 pr-3 w-48">Rótulo</th>
                     <th className="py-1 w-20">Ordem</th>
@@ -168,7 +181,7 @@ export default function CuradoriaRelatorioPage() {
                 </thead>
                 <tbody>
                   {numericas.map((p) => (
-                    <LinhaRotulo key={p.tipo + p.question} p={p} onGuardar={guardarRotulo} />
+                    <LinhaRotulo key={p.tipo + p.question} p={p} onGuardar={guardarRotulo} onVisivel={toggleVisivel} />
                   ))}
                 </tbody>
               </table>
@@ -180,14 +193,25 @@ export default function CuradoriaRelatorioPage() {
   );
 }
 
-function LinhaRotulo({ p, onGuardar }: { p: Pergunta; onGuardar: (p: Pergunta, label: string, ordem: string) => void }) {
+function LinhaRotulo({
+  p,
+  onGuardar,
+  onVisivel,
+}: {
+  p: Pergunta;
+  onGuardar: (p: Pergunta, label: string, ordem: string) => void;
+  onVisivel: (p: Pergunta) => void;
+}) {
   const [label, setLabel] = useState(p.rotulo ?? "");
   const [ordem, setOrdem] = useState(p.ordem?.toString() ?? "");
   const guardar = () => {
     if (label !== (p.rotulo ?? "") || ordem !== (p.ordem?.toString() ?? "")) onGuardar(p, label, ordem);
   };
   return (
-    <tr className="border-t border-gray-100 align-top">
+    <tr className={`border-t border-gray-100 align-top ${p.oculta ? "opacity-50" : ""}`}>
+      <td className="py-1.5 pr-2">
+        <input type="checkbox" checked={!p.oculta} onChange={() => onVisivel(p)} />
+      </td>
       <td className="py-1.5 pr-3 text-gray-700">
         {p.question}
         <span className="text-xs text-gray-400"> · {p.tipo}</span>

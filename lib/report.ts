@@ -46,6 +46,7 @@ export interface QuestionAverage {
   question: string;
   media: number; // 1 decimal
   n: number;
+  oculta?: boolean; // escondida nas Definições do programa (fora dos gráficos por defeito)
 }
 
 /** Média aritmética por pergunta, 1 decimal — mesma fórmula do m4t-op (output-inventory §3). */

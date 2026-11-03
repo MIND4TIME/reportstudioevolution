@@ -440,7 +440,132 @@ function LigacoesSection() {
         </button>
       </div>
       {tally && <p className="text-xs text-gray-600">{tally}</p>}
+      <Verificacao />
     </section>
+  );
+}
+
+interface VerificacaoData {
+  cutoff: string | null;
+  totais: { tally: number; naBase: number; vazias: number; emFalta: number; incompletas: number; semIdentificador: number; respostasIgnoradas: number };
+  porForm: {
+    form: string;
+    tally: number;
+    naBase: number;
+    vazias: number;
+    emFalta: string[];
+    incompletas: number;
+    semIdentificador: number;
+    respostasIgnoradas: number;
+    tiposIgnorados: string[];
+  }[];
+  exemplo: {
+    form: string;
+    submissionId: string;
+    submittedAt: string;
+    clientRaw: string | null;
+    respostasNoTally: number;
+    naBase: boolean;
+    linhasNaBase: number;
+    identificador: string | null;
+    relatorio: string | null;
+  } | null;
+}
+
+/** Tally → ReportStudio: as respostas do Tally (desde a data de corte) estão todas na base? */
+function Verificacao() {
+  const [v, setV] = useState<VerificacaoData | null>(null);
+  const [aVerificar, setAVerificar] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+
+  async function verificar() {
+    setAVerificar(true);
+    setErro(null);
+    try {
+      const r = await fetch("/api/verificacao/tally").then((res) => res.json());
+      if (r.error) throw new Error(r.error);
+      setV(r);
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setAVerificar(false);
+    }
+  }
+
+  const ok = v && v.totais.emFalta === 0 && v.totais.incompletas === 0 && v.totais.respostasIgnoradas === 0;
+  return (
+    <div className="border-t border-gray-100 pt-3 space-y-2">
+      <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
+        <span className="text-gray-700">
+          <b>Verificação</b> — as respostas do Tally estão todas no ReportStudio?
+        </span>
+        <button onClick={verificar} disabled={aVerificar} className="text-xs font-medium px-2 py-1 rounded-lg border disabled:opacity-50" style={{ borderColor: BRAND.teal, color: BRAND.teal }}>
+          {aVerificar ? "A verificar (≈30 s)…" : "Verificar Tally ↔ ReportStudio"}
+        </button>
+      </div>
+      {erro && <p className="text-xs text-red-500">{erro}</p>}
+      {v && (
+        <div className="space-y-2 text-xs text-gray-600">
+          <p style={{ color: ok ? BRAND.teal : "#b54747" }}>
+            {ok ? "✓ Nada perdido." : "⚠ Há diferenças — ver tabela."} Desde {v.cutoff ? fmtData(v.cutoff) : "o início"}: {v.totais.tally} respostas no Tally ·{" "}
+            {v.totais.naBase} no ReportStudio · {v.totais.vazias} vazias (sem respostas) · {v.totais.emFalta} em falta · {v.totais.incompletas} incompletas ·{" "}
+            {v.totais.respostasIgnoradas} respostas de tipos não lidos · {v.totais.semIdentificador} sem identificador (fila em cima).
+          </p>
+          {v.exemplo && (
+            <p>
+              <b>Exemplo — a resposta mais recente:</b> {v.exemplo.form}, {new Date(v.exemplo.submittedAt).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon" })} (
+              <code>{v.exemplo.submissionId}</code>, ?client= {v.exemplo.clientRaw ?? "vazio"}) — {v.exemplo.respostasNoTally} respostas no Tally,{" "}
+              {v.exemplo.linhasNaBase} no ReportStudio
+              {v.exemplo.identificador ? (
+                <>
+                  , em <b>{v.exemplo.identificador}</b>
+                  {v.exemplo.relatorio && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <a href={v.exemplo.relatorio} className="underline" style={{ color: BRAND.teal }}>
+                        abrir relatório
+                      </a>
+                    </>
+                  )}
+                </>
+              ) : (
+                " — sem identificador: atribuir na fila em cima"
+              )}
+              .
+            </p>
+          )}
+          <table className="w-full">
+            <thead>
+              <tr className="text-left text-gray-400 uppercase tracking-wide">
+                <th className="py-1 pr-2">Formulário</th>
+                <th className="py-1 pr-2">Tally</th>
+                <th className="py-1 pr-2">No RS</th>
+                <th className="py-1 pr-2">Vazias</th>
+                <th className="py-1 pr-2">Em falta</th>
+                <th className="py-1 pr-2">Sem id.</th>
+                <th className="py-1">Tipos não lidos</th>
+              </tr>
+            </thead>
+            <tbody>
+              {v.porForm.map((f) => (
+                <tr key={f.form} className="border-t border-gray-100">
+                  <td className="py-1 pr-2">{f.form}</td>
+                  <td className="py-1 pr-2">{f.tally}</td>
+                  <td className="py-1 pr-2">{f.naBase}</td>
+                  <td className="py-1 pr-2">{f.vazias}</td>
+                  <td className="py-1 pr-2" style={f.emFalta.length ? { color: "#b54747", fontWeight: 600 } : undefined}>
+                    {f.emFalta.length}
+                  </td>
+                  <td className="py-1 pr-2">{f.semIdentificador}</td>
+                  <td className="py-1">{f.respostasIgnoradas ? `${f.respostasIgnoradas} (${f.tiposIgnorados.join(", ")})` : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -20,9 +20,11 @@ export interface ReportEdits {
   resumos: string[];
   charts: Record<string, ChartCfg>;
   rotulos: Record<Secao, Record<string, string>>;
+  /** Perguntas abertas fora da curadoria mostradas, como exceção, neste relatório ("secção|pergunta"). */
+  extras: string[];
 }
 
-export const EDITS_VAZIAS: ReportEdits = { textos: {}, apagadas: [], resumos: [], charts: {}, rotulos: { assessment: {}, evaluation: {} } };
+export const EDITS_VAZIAS: ReportEdits = { textos: {}, apagadas: [], resumos: [], charts: {}, rotulos: { assessment: {}, evaluation: {} }, extras: [] };
 
 /** Normaliza o que vem da base (versões antigas podem não ter todos os campos). */
 export function normalizarEdits(raw: unknown): ReportEdits {
@@ -33,6 +35,7 @@ export function normalizarEdits(raw: unknown): ReportEdits {
     resumos: e.resumos ?? [],
     charts: e.charts ?? {},
     rotulos: { assessment: e.rotulos?.assessment ?? {}, evaluation: e.rotulos?.evaluation ?? {} },
+    extras: e.extras ?? [],
   };
 }
 
@@ -45,7 +48,7 @@ export function assinaturaEdits(e: ReportEdits): string {
       : v && typeof v === "object"
         ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, ordenar((v as Record<string, unknown>)[k])]))
         : v;
-  return JSON.stringify(ordenar({ ...e, apagadas: [...e.apagadas].sort(), resumos: [...e.resumos].sort() }));
+  return JSON.stringify(ordenar({ ...e, apagadas: [...e.apagadas].sort(), resumos: [...e.resumos].sort(), extras: [...(e.extras ?? [])].sort() }));
 }
 
 export function scopeKey(sigla: string, programa: string, turmas: string[]): string {

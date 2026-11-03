@@ -184,7 +184,8 @@ export default function Home() {
             <p className="text-sm text-gray-500">Cliente → programa → períodos → turmas.</p>
           </div>
           <div className="flex items-center gap-4 text-sm whitespace-nowrap">
-            <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria →</Link>
+            <Link href="/definicoes" className="text-gray-400 hover:text-gray-600">Definições</Link>
+            <Link href="/curadoria" className="text-gray-400 hover:text-gray-600">Curadoria</Link>
             <button
               onClick={async () => {
                 await fetch("/api/entrar", { method: "DELETE" });

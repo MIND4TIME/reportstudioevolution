@@ -35,15 +35,24 @@ export interface TallyFormSubmissions {
   submissions: TallySubmissionItem[];
 }
 
+/** GET à API do Tally. Em 429 (limite de pedidos) espera e tenta de novo — Retry-After se vier,
+ * senão 2s, 4s, 8s, 16s — para a leitura diária não falhar por um limite momentâneo. */
 async function tallyFetch(path: string) {
   const apiKey = process.env.TALLY_API_KEY;
   if (!apiKey) throw new Error("TALLY_API_KEY não configurado");
-  const res = await fetch(`${TALLY_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${apiKey}` },
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`Tally ${path} → HTTP ${res.status}`);
-  return res.json();
+  for (let tentativa = 0; ; tentativa++) {
+    const res = await fetch(`${TALLY_BASE}${path}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      cache: "no-store",
+    });
+    if (res.status === 429 && tentativa < 4) {
+      const retry = Number(res.headers.get("retry-after"));
+      await new Promise((r) => setTimeout(r, (Number.isFinite(retry) && retry > 0 ? retry : 2 ** (tentativa + 1)) * 1000));
+      continue;
+    }
+    if (!res.ok) throw new Error(`Tally ${path} → HTTP ${res.status}`);
+    return res.json();
+  }
 }
 
 /** Todos os forms da conta, sem filtro de workspace (decisão 2 do ticket 08). */
@@ -90,6 +99,9 @@ export interface ExtractedSubmission {
   submittedAt: string;
   clientRaw: string | null;
   answers: ExtractedAnswer[];
+  /** Respostas preenchidas de tipos que não são lidos (ex.: MATRIX, escolha múltipla, email) —
+   * contadas para a verificação Tally → ReportStudio as mostrar em vez de as perder em silêncio. */
+  ignoradas: { tipo: string; pergunta: string }[];
 }
 
 /** Junta submissions + questions num formato plano — 1 pergunta respondida por linha,
@@ -100,6 +112,7 @@ export function extractSubmissions(form: TallyFormSubmissions): ExtractedSubmiss
   return form.submissions.map((sub) => {
     let clientRaw: string | null = null;
     const answers: ExtractedAnswer[] = [];
+    const ignoradas: { tipo: string; pergunta: string }[] = [];
     for (const r of sub.responses) {
       const question = questionById.get(r.questionId);
       if (!question) continue;
@@ -116,8 +129,10 @@ export function extractSubmissions(form: TallyFormSubmissions): ExtractedSubmiss
         }
       } else if (TEXT_TYPES.has(question.type) && typeof r.answer === "string") {
         answers.push({ questionId: r.questionId, question: question.title, answerValue: null, answerText: r.answer });
+      } else if (r.answer != null && r.answer !== "" && !(Array.isArray(r.answer) && r.answer.length === 0)) {
+        ignoradas.push({ tipo: question.type, pergunta: question.title });
       }
     }
-    return { submissionId: sub.id, respondentId: sub.respondentId, submittedAt: sub.submittedAt, clientRaw, answers };
+    return { submissionId: sub.id, respondentId: sub.respondentId, submittedAt: sub.submittedAt, clientRaw, answers, ignoradas };
   });
 }
