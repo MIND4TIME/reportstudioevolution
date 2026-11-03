@@ -14,8 +14,10 @@ export interface TallyForm {
 
 export interface TallyQuestion {
   id: string;
-  type: string; // "HIDDEN_FIELDS" | "INPUT_TEXT" | "TEXTAREA" | "LINEAR_SCALE" | "RATING" | "NUMBER" | ...
+  type: string; // "HIDDEN_FIELDS" | "INPUT_TEXT" | "TEXTAREA" | "LINEAR_SCALE" | "RATING" | "NUMBER" | "MATRIX" | ...
   title: string | null;
+  /** MATRIX: uma entrada por linha, com o título "Pergunta [linha]" (como nas Sheets). */
+  fields?: { uuid: string; title: string | null }[];
 }
 
 export interface TallyResponseItem {
@@ -85,6 +87,21 @@ export async function fetchFormSubmissions(formId: string): Promise<TallyFormSub
 
 const NUMERIC_TYPES = new Set(["RATING", "LINEAR_SCALE", "NUMBER"]);
 const TEXT_TYPES = new Set(["INPUT_TEXT", "TEXTAREA"]);
+/** Escolhas (lista de opções ou uma opção) → texto "a; b". */
+const CHOICE_TYPES = new Set(["CHECKBOXES", "MULTIPLE_CHOICE", "DROPDOWN", "MULTI_SELECT", "RANKING"]);
+/** Não se guardam de propósito (dados pessoais / ficheiros) — não contam como perdidos. */
+const IGNORADOS_DE_PROPOSITO = new Set(["INPUT_EMAIL", "INPUT_PHONE_NUMBER", "FILE_UPLOAD", "SIGNATURE", "PAYMENT"]);
+
+const comoNumero = (v: unknown): number | null => {
+  const s = Array.isArray(v) ? v[0] : v;
+  if (s === null || s === undefined || s === "") return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+};
+const comoTexto = (v: unknown): string | null => {
+  const partes = (Array.isArray(v) ? v : [v]).filter((x) => x !== null && x !== undefined && String(x).trim() !== "").map((x) => String(x).trim());
+  return partes.length ? partes.join("; ") : null;
+};
 
 export interface ExtractedAnswer {
   questionId: string;
@@ -129,6 +146,21 @@ export function extractSubmissions(form: TallyFormSubmissions): ExtractedSubmiss
         }
       } else if (TEXT_TYPES.has(question.type) && typeof r.answer === "string") {
         answers.push({ questionId: r.questionId, question: question.title, answerValue: null, answerText: r.answer });
+      } else if (question.type === "MATRIX" && r.answer && typeof r.answer === "object" && !Array.isArray(r.answer)) {
+        // Uma linha da grelha = uma pergunta ("Pergunta [linha]"), numérica se o valor for número.
+        const porLinha = r.answer as Record<string, unknown>;
+        for (const f of question.fields ?? []) {
+          if (!(f.uuid in porLinha)) continue;
+          const titulo = f.title ?? `${question.title} [${f.uuid}]`;
+          const n = comoNumero(porLinha[f.uuid]);
+          const t = n === null ? comoTexto(porLinha[f.uuid]) : null;
+          if (n !== null || t) answers.push({ questionId: `${r.questionId}:${f.uuid}`, question: titulo, answerValue: n, answerText: t });
+        }
+      } else if (CHOICE_TYPES.has(question.type)) {
+        const t = comoTexto(r.answer);
+        if (t) answers.push({ questionId: r.questionId, question: question.title, answerValue: null, answerText: t });
+      } else if (IGNORADOS_DE_PROPOSITO.has(question.type)) {
+        // de propósito: não se guarda
       } else if (r.answer != null && r.answer !== "" && !(Array.isArray(r.answer) && r.answer.length === 0)) {
         ignoradas.push({ tipo: question.type, pergunta: question.title });
       }
