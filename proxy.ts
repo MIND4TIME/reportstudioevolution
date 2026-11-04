@@ -8,7 +8,9 @@ import { COOKIE_DEFINICOES, COOKIE_SESSAO, tokenValido } from "@/lib/sessao";
 // Segunda porta: as Definições têm password própria (DEFINICOES_PASSWORD) → /entrar-definicoes.
 
 const LIVRES = ["/entrar", "/api/entrar", "/report/logo-verde.png"];
-const DEFINICOES = ["/definicoes", "/curadoria/relatorio", "/api/curadoria/relatorio"];
+// A Curadoria (e o que só ela usa: ler o Tally à mão, ligar o Resource Guru) também — não é para
+// toda a gente que entra na app. O cron diário continua a passar pelo CRON_SECRET, em cima.
+const DEFINICOES = ["/definicoes", "/curadoria", "/api/curadoria", "/api/ingest", "/api/auth/resourceguru", "/api/formadores"];
 
 function semSessao(req: NextRequest, destino: string) {
   const { pathname, search } = req.nextUrl;

@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BRAND } from "@/lib/brand";
+import DefinicoesTabs from "@/components/DefinicoesTabs";
 
 interface Pergunta {
   tipo: "assessment" | "evaluation";
@@ -79,6 +80,13 @@ export default function DefinicoesPage() {
     carregar("avaliacao", "");
   }, [carregar]);
 
+  // /definicoes?sep=formadores — vindo da Curadoria, abre no separador certo.
+  useEffect(() => {
+    const sep = new URLSearchParams(window.location.search).get("sep");
+    if (sep === "assessment" || sep === "formadores") mudarSeparador(sep);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function mudarSeparador(s: Separador) {
     setSeparador(s);
     setAviso(null);
@@ -135,22 +143,7 @@ export default function DefinicoesPage() {
         </header>
 
         <div className="flex gap-2">
-          {(
-            [
-              ["avaliacao", "Avaliação — geral"],
-              ["assessment", "Assessment — por programa"],
-              ["formadores", "Formadores"],
-            ] as const
-          ).map(([s, nome]) => (
-            <button
-              key={s}
-              onClick={() => mudarSeparador(s)}
-              className="px-4 py-2 rounded-lg text-sm font-medium border"
-              style={separador === s ? { background: BRAND.teal, color: "white", borderColor: BRAND.teal } : { borderColor: "#e5e7eb", color: "#4b5563", background: "white" }}
-            >
-              {nome}
-            </button>
-          ))}
+          <DefinicoesTabs ativo={separador} onEscolher={mudarSeparador} />
           {aviso && <span className="self-center text-xs ml-2" style={{ color: BRAND.teal }}>{aviso}</span>}
         </div>
 

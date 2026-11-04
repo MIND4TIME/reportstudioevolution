@@ -11,8 +11,8 @@ import { BRAND } from "@/lib/brand";
 
 const SEPARADORES = [
   { href: "/", nome: "Relatórios", ativo: (p: string) => p === "/" || p.startsWith("/relatorio") },
-  { href: "/curadoria", nome: "Curadoria", ativo: (p: string) => p === "/curadoria" },
-  { href: "/definicoes", nome: "Definições", ativo: (p: string) => p.startsWith("/definicoes") || p.startsWith("/curadoria/relatorio") },
+  // A Curadoria é um separador das Definições (atrás da password delas).
+  { href: "/definicoes", nome: "Definições", ativo: (p: string) => p.startsWith("/definicoes") || p.startsWith("/curadoria") },
 ];
 
 export default function AppHeader() {

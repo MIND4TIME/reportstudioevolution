@@ -8,6 +8,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BRAND } from "@/lib/brand";
 import Modal from "@/components/Modal";
+import DefinicoesTabs from "@/components/DefinicoesTabs";
 
 interface RespostaPorResolver {
   chave: string;
@@ -784,6 +785,9 @@ export default function CuradoriaPage() {
             <p className="text-sm text-gray-500">Correção pontual — identificador, formador e datas que o sistema não conseguiu derivar sozinho.</p>
           </div>
         </header>
+        <div className="flex gap-2 flex-wrap">
+          <DefinicoesTabs ativo="curadoria" />
+        </div>
         <Suspense>
           <LigacoesSection />
         </Suspense>
