@@ -6,19 +6,20 @@
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 
-export type SeparadorDefinicoes = "avaliacao" | "assessment" | "formadores" | "curadoria";
+export type SeparadorDefinicoes = "avaliacao" | "assessment" | "formadores" | "curadoria" | "passwords";
 
 const ITENS: [SeparadorDefinicoes, string][] = [
   ["avaliacao", "Avaliação — geral"],
   ["assessment", "Assessment — por programa"],
   ["formadores", "Formadores"],
   ["curadoria", "Curadoria"],
+  ["passwords", "Passwords"],
 ];
 
 const estilo = (ativo: boolean) =>
   ativo ? { background: BRAND.teal, color: "white", borderColor: BRAND.teal } : { borderColor: "#e5e7eb", color: "#4b5563", background: "white" };
 
-/** Na página das Definições os três primeiros mudam o estado (onEscolher); fora dela são links. */
+/** Na página das Definições os separadores (menos a Curadoria) mudam o estado (onEscolher); fora dela são links. */
 export default function DefinicoesTabs({ ativo, onEscolher }: { ativo: SeparadorDefinicoes; onEscolher?: (s: Exclude<SeparadorDefinicoes, "curadoria">) => void }) {
   return (
     <>

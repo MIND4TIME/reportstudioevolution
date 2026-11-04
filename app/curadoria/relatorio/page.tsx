@@ -38,7 +38,7 @@ interface ConfigPrograma {
   skip_assessment_charts: boolean;
 }
 
-type Separador = "avaliacao" | "assessment" | "formadores";
+type Separador = "avaliacao" | "assessment" | "formadores" | "passwords";
 
 const post = (body: object) =>
   fetch("/api/curadoria/relatorio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -83,7 +83,7 @@ export default function DefinicoesPage() {
   // /definicoes?sep=formadores — vindo da Curadoria, abre no separador certo.
   useEffect(() => {
     const sep = new URLSearchParams(window.location.search).get("sep");
-    if (sep === "assessment" || sep === "formadores") mudarSeparador(sep);
+    if (sep === "assessment" || sep === "formadores" || sep === "passwords") mudarSeparador(sep);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -91,7 +91,7 @@ export default function DefinicoesPage() {
     setSeparador(s);
     setAviso(null);
     setPerguntas([]);
-    if (s !== "formadores") carregar(s, programa);
+    if (s === "avaliacao" || s === "assessment") carregar(s, programa);
   }
 
   async function guardarConfigPrograma() {
@@ -147,7 +147,9 @@ export default function DefinicoesPage() {
           {aviso && <span className="self-center text-xs ml-2" style={{ color: BRAND.teal }}>{aviso}</span>}
         </div>
 
-        {separador === "formadores" ? (
+        {separador === "passwords" ? (
+          <Passwords />
+        ) : separador === "formadores" ? (
           <ListaFormadores onAviso={setAviso} />
         ) : separador === "avaliacao" ? (
           <section className="bg-white rounded-xl shadow-sm p-4 space-y-2">
@@ -480,5 +482,80 @@ function LinhaFormador({
         </button>
       </td>
     </tr>
+  );
+}
+
+/** Definições → Passwords: muda a password de entrada na app e a das Definições. */
+function Passwords() {
+  const [mudadas, setMudadas] = useState<{ porta: string; updatedAt: string }[]>([]);
+  const carregarMudadas = () =>
+    fetch("/api/definicoes/passwords")
+      .then((r) => r.json())
+      .then((d) => setMudadas(d.mudadas ?? []))
+      .catch(() => {});
+  useEffect(() => {
+    carregarMudadas();
+  }, []);
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <MudarPassword
+        porta="app"
+        titulo="Entrada na app"
+        texto="A password que toda a gente usa para ver os relatórios. Ao mudar, quem já tinha entrado tem de voltar a pôr a password."
+        mudadaEm={mudadas.find((m) => m.porta === "app")?.updatedAt}
+        onMudada={carregarMudadas}
+      />
+      <MudarPassword
+        porta="definicoes"
+        titulo="Definições e Curadoria"
+        texto="A password que protege as Definições (incluindo a Curadoria). Ao mudar, quem já tinha entrado aqui tem de voltar a pôr a password."
+        mudadaEm={mudadas.find((m) => m.porta === "definicoes")?.updatedAt}
+        onMudada={carregarMudadas}
+      />
+    </div>
+  );
+}
+
+function MudarPassword({ porta, titulo, texto, mudadaEm, onMudada }: { porta: "app" | "definicoes"; titulo: string; texto: string; mudadaEm?: string; onMudada: () => void }) {
+  const [nova, setNova] = useState("");
+  const [repetir, setRepetir] = useState("");
+  const [estado, setEstado] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [aGuardar, setAGuardar] = useState(false);
+  const problema = !nova ? null : nova.length < 8 ? "Pelo menos 8 caracteres." : repetir && repetir !== nova ? "As duas não são iguais." : null;
+  const pronta = nova.length >= 8 && repetir === nova;
+
+  async function guardar() {
+    setAGuardar(true);
+    setEstado(null);
+    try {
+      const r = await fetch("/api/definicoes/passwords", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ porta, nova }) });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      setNova("");
+      setRepetir("");
+      setEstado({ ok: true, msg: "Password mudada. Esta sessão continua aberta." });
+      onMudada();
+    } catch (e) {
+      setEstado({ ok: false, msg: (e as Error).message });
+    } finally {
+      setAGuardar(false);
+    }
+  }
+
+  return (
+    <section className="bg-white rounded-xl shadow-sm p-4 space-y-3">
+      <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>
+        {titulo}
+      </h2>
+      <p className="text-xs text-gray-500">{texto}</p>
+      <p className="text-xs text-gray-400">{mudadaEm ? `Mudada pela última vez a ${new Date(mudadaEm).toLocaleDateString("pt-PT")}.` : "Ainda é a password inicial."}</p>
+      <input type="password" autoComplete="new-password" value={nova} onChange={(e) => setNova(e.target.value)} placeholder="Password nova" className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+      <input type="password" autoComplete="new-password" value={repetir} onChange={(e) => setRepetir(e.target.value)} placeholder="Repetir a password nova" className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+      {problema && <p className="text-xs text-red-500">{problema}</p>}
+      {estado && <p className={`text-xs ${estado.ok ? "" : "text-red-500"}`} style={estado.ok ? { color: BRAND.teal } : undefined}>{estado.msg}</p>}
+      <button onClick={guardar} disabled={!pronta || aGuardar} className="px-3 py-1.5 rounded-lg text-white text-sm font-medium disabled:opacity-40" style={{ background: BRAND.teal }}>
+        {aGuardar ? "A guardar…" : "Mudar password"}
+      </button>
+    </section>
   );
 }
