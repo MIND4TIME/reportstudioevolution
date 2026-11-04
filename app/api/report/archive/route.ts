@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { periodoFrom } from "@/lib/report";
+import { cobre } from "@/lib/arquivo";
 
 // Arquivo do seletor (report_archived_scopes, base própria) — como o 🗄 do index.html antigo.
 // Granularidade: cliente | +programa | +período | +turma (null = todos nessa dimensão).
@@ -23,6 +24,7 @@ interface TurmaComPeriodo {
   turma: string;
   periodo: string | null;
   sortKey: number;
+  primeiraResposta: string | null;
 }
 
 async function turmasComPeriodo(): Promise<TurmaComPeriodo[]> {
@@ -31,13 +33,11 @@ async function turmasComPeriodo(): Promise<TurmaComPeriodo[]> {
     from rse_responses where sigla is not null and programa is not null and turma is not null
     group by sigla, programa, turma`) as { sigla: string; programa: string; turma: string; submitted_at: Date | string | null }[];
   return rows.map((t) => {
-    const p = periodoFrom(t.turma, t.submitted_at instanceof Date ? t.submitted_at.toISOString() : t.submitted_at);
-    return { sigla: t.sigla, programa: t.programa, turma: t.turma, periodo: p?.label ?? null, sortKey: p?.sortKey ?? 0 };
+    const iso = t.submitted_at instanceof Date ? t.submitted_at.toISOString() : t.submitted_at;
+    const p = periodoFrom(t.turma, iso);
+    return { sigla: t.sigla, programa: t.programa, turma: t.turma, periodo: p?.label ?? null, sortKey: p?.sortKey ?? 0, primeiraResposta: iso };
   });
 }
-
-const cobre = (a: Entrada, t: TurmaComPeriodo) =>
-  t.sigla === a.cliente && (a.programa === null || t.programa === a.programa) && (a.periodo === null || t.periodo === a.periodo) && (a.turma === null || t.turma === a.turma);
 
 /** "T1 jan.26" → "T1" (o código; o resto é o período). */
 const codigo = (turma: string) => turma.trim().split(/\s+/)[0];
