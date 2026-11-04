@@ -3,6 +3,7 @@ import { db, upsertResponses } from "@/lib/db";
 import { listAllForms, fetchFormSubmissions, extractSubmissions } from "@/lib/tally";
 import { parseIdentifier, isUnresolved } from "@/lib/parse-identifier";
 import { COOKIE_SESSAO, tokenValido } from "@/lib/sessao";
+import { chaveDaPorta } from "@/lib/passwords";
 import { inferirTipoForm, inferirLingua } from "@/lib/forms";
 
 // Pull agendado ao Tally (ticket 08) — cron diário, sem webhook, sem Sheets. Descobre forms
@@ -30,8 +31,11 @@ export const maxDuration = 300;
 async function isAuthorized(req: NextRequest): Promise<boolean> {
   const secret = process.env.CRON_SECRET ?? process.env.RSE_CRON_SECRET;
   if (secret && req.headers.get("authorization") === `Bearer ${secret}`) return true;
-  const password = process.env.APP_PASSWORD;
-  if (password) return tokenValido(req.cookies.get(COOKIE_SESSAO)?.value, password);
+  // Mesma chave que o proxy: a password pode ter sido mudada na app (report_passwords) e o
+  // cookie vem assinado com ela, não com a APP_PASSWORD da Vercel.
+  const token = req.cookies.get(COOKIE_SESSAO)?.value;
+  const password = await chaveDaPorta("app");
+  if (password) return (await tokenValido(token, password)) || (await tokenValido(token, (await chaveDaPorta("app", true)) ?? ""));
   // Sem password: em local (next dev) aberto, como o resto da app; em produção fechado.
   return process.env.NODE_ENV !== "production";
 }
