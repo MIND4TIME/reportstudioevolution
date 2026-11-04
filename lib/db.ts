@@ -61,8 +61,20 @@ export async function upsertResponses(rows: ResponseRow[]): Promise<void> {
   await aplicarAtribuicoes();
 }
 
-/** Reaplica as atribuições manuais (rse_atribuicoes) — ganham sempre sobre o que veio do Tally. */
+/**
+ * Reaplica as correções sobre o que veio do Tally: primeiro as regras confirmadas para ?client=
+ * mal formado (rse_regras_client), depois as atribuições manuais por resposta (rse_atribuicoes),
+ * que ganham sempre.
+ */
 export async function aplicarAtribuicoes(): Promise<number> {
+  const porRegra = await db()`
+    update rse_responses r set sigla = g.sigla, programa = g.programa, turma = g.turma
+    from rse_regras_client g
+    where trim(r.client_raw) = g.client_raw
+      and (r.sigla is distinct from g.sigla or r.programa is distinct from g.programa or r.turma is distinct from g.turma)
+      and not exists (select 1 from rse_atribuicoes a where a.chave = coalesce(r.submission_id, 'r:' || r.respondent_id))
+    returning 1
+  `;
   const rows = await db()`
     update rse_responses r set sigla = a.sigla, programa = a.programa, turma = a.turma
     from rse_atribuicoes a
@@ -70,7 +82,7 @@ export async function aplicarAtribuicoes(): Promise<number> {
       and (r.sigla is distinct from a.sigla or r.programa is distinct from a.programa or r.turma is distinct from a.turma)
     returning 1
   `;
-  return rows.length;
+  return porRegra.length + rows.length;
 }
 
 /** Formadores (sigla + nome completo) — Definições → Formadores. */

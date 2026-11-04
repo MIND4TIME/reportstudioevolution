@@ -63,6 +63,162 @@ function partirIdentificador(s: string): { sigla: string; programa: string; turm
   return { sigla: partes[0], programa: partes[1], turma: partes.slice(2).join(" ") };
 }
 
+interface Proposta {
+  sigla: string;
+  programa: string;
+  turma: string;
+}
+
+interface RegrasData {
+  malformados: { clientRaw: string; respostas: number; formularios: string | null; proposta: Proposta }[];
+  regras: (Proposta & { clientRaw: string; respostas: number; confirmadaEm: string })[];
+}
+
+/** Uma proposta de regra: o sistema preenche o que conseguiu deduzir, o Gonçalo corrige e confirma. */
+function PropostaRegra({
+  m,
+  onConfirmar,
+}: {
+  m: RegrasData["malformados"][number];
+  onConfirmar: (clientRaw: string, p: Proposta) => Promise<void>;
+}) {
+  const [p, setP] = useState<Proposta>(m.proposta);
+  const [aGuardar, setAGuardar] = useState(false);
+  const completa = p.sigla.trim() && p.programa.trim() && p.turma.trim() && !/\s/.test(p.sigla.trim() + p.programa.trim());
+  const campo = (k: keyof Proposta, ph: string, lista: string) => (
+    <input
+      value={p[k]}
+      list={lista}
+      onChange={(e) => setP({ ...p, [k]: e.target.value })}
+      placeholder={ph}
+      className="w-32 px-2 py-1 text-sm border border-gray-200 rounded-lg font-mono"
+      style={!p[k].trim() ? { borderColor: "#e5b4b4" } : undefined}
+    />
+  );
+  return (
+    <tr className="border-t border-gray-100">
+      <td className="py-1.5 pr-4 font-mono text-xs text-gray-700">{m.clientRaw}</td>
+      <td className="py-1.5 pr-4 text-xs text-gray-500">
+        {m.respostas} resposta{m.respostas > 1 ? "s" : ""}
+        {m.formularios && <div className="text-gray-400">{m.formularios}</div>}
+      </td>
+      <td className="py-1.5 pr-2">{campo("sigla", "sigla", "regra-siglas")}</td>
+      <td className="py-1.5 pr-2">{campo("programa", "programa", "regra-programas")}</td>
+      <td className="py-1.5 pr-2">{campo("turma", "turma (ex.: T1 jun. 26)", "regra-turmas")}</td>
+      <td className="py-1.5">
+        <button
+          disabled={!completa || aGuardar}
+          onClick={async () => {
+            setAGuardar(true);
+            await onConfirmar(m.clientRaw, p);
+            setAGuardar(false);
+          }}
+          className="px-3 py-1 rounded-lg text-white text-xs font-medium disabled:opacity-40 whitespace-nowrap"
+          style={{ background: BRAND.teal }}
+        >
+          {aGuardar ? "A aplicar…" : "Confirmar regra"}
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+function RegrasClient({ conhecidos, onAplicada }: { conhecidos: IdentificadorData["conhecidos"]; onAplicada: () => void }) {
+  const [data, setData] = useState<RegrasData | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [verRegras, setVerRegras] = useState(false);
+
+  function carregar() {
+    fetch("/api/curadoria/regras")
+      .then((r) => r.json())
+      .then((d) => (d.error ? setErro(d.error) : (setData(d), setErro(null))))
+      .catch(() => setErro("Erro ao carregar regras."));
+  }
+  useEffect(carregar, []);
+
+  async function enviar(method: "POST" | "DELETE", body: object) {
+    try {
+      const r = await fetch("/api/curadoria/regras", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      carregar();
+      onAplicada();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  if (!data || (data.malformados.length === 0 && data.regras.length === 0)) return erro ? <p className="text-red-500 text-xs">{erro}</p> : null;
+  const uniq = (xs: string[]) => [...new Set(xs)].sort();
+  return (
+    <div className="rounded-lg border border-gray-100 p-3 space-y-2" style={{ background: "#fafbfb" }}>
+      <div className="flex items-center gap-3 flex-wrap">
+        <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: BRAND.teal }}>?client= mal formado — regras a confirmar</h3>
+        {data.regras.length > 0 && (
+          <button onClick={() => setVerRegras((v) => !v)} className="text-xs underline text-gray-500">
+            {verRegras ? "esconder" : "ver"} {data.regras.length} regra{data.regras.length > 1 ? "s" : ""} confirmada{data.regras.length > 1 ? "s" : ""}
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-gray-500">
+        O <code>?client=</code> veio preenchido mas não no formato <code>SIGLA PROGRAMA TURMA</code>. O sistema propõe a tradução; ao confirmares, a regra
+        aplica-se a todas as respostas com esse <code>?client=</code> — as de agora e as que o Tally trouxer depois.
+      </p>
+      {erro && <p className="text-red-500 text-xs">{erro}</p>}
+      {data.malformados.length === 0 ? (
+        <p className="text-xs text-gray-400">Nenhum ?client= mal formado por confirmar.</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
+              <th className="py-1 pr-4">?client=</th>
+              <th className="py-1 pr-4">Respostas</th>
+              <th className="py-1 pr-2">Sigla</th>
+              <th className="py-1 pr-2">Programa</th>
+              <th className="py-1 pr-2">Turma</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.malformados.map((m) => (
+              <PropostaRegra
+                key={m.clientRaw}
+                m={m}
+                onConfirmar={(clientRaw, p) => enviar("POST", { clientRaw, ...p })}
+              />
+            ))}
+          </tbody>
+        </table>
+      )}
+      {verRegras && (
+        <table className="w-full text-xs">
+          <tbody>
+            {data.regras.map((g) => (
+              <tr key={g.clientRaw} className="border-t border-gray-100">
+                <td className="py-1 pr-4 font-mono text-gray-600">{g.clientRaw}</td>
+                <td className="py-1 pr-4 text-gray-700">
+                  → <b>{g.sigla} {g.programa} {g.turma}</b>
+                </td>
+                <td className="py-1 pr-4 text-gray-400">
+                  {g.respostas} respostas · confirmada {fmtData(g.confirmadaEm)}
+                </td>
+                <td className="py-1 text-right">
+                  <button onClick={() => enviar("DELETE", { clientRaw: g.clientRaw })} className="underline text-gray-500">
+                    retirar
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <datalist id="regra-siglas">{uniq(conhecidos.map((c) => c.sigla)).map((v) => <option key={v} value={v} />)}</datalist>
+      <datalist id="regra-programas">{uniq(conhecidos.map((c) => c.programa)).map((v) => <option key={v} value={v} />)}</datalist>
+      <datalist id="regra-turmas">{uniq(conhecidos.map((c) => c.turma)).map((v) => <option key={v} value={v} />)}</datalist>
+    </div>
+  );
+}
+
 function IdentificadorSection() {
   const [data, setData] = useState<IdentificadorData | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -133,6 +289,7 @@ function IdentificadorSection() {
         </p>
       )}
       {!data && !erro && <p className="text-xs text-gray-400">A carregar…</p>}
+      {data && <RegrasClient conhecidos={data.conhecidos} onAplicada={carregar} />}
       {data && data.respostas.length === 0 && <p className="text-xs text-gray-400">Nada por resolver.</p>}
       {data && data.respostas.length > 0 && (
         <>
