@@ -6,8 +6,9 @@
 //   turma, perguntas abertas paginadas → end page.
 // Edição: texto (contentEditable), apagar página, Resumo, cor por barra, rótulos, perguntas
 // do gráfico, orientação (evaluation) e largura das barras.
-// Edições gravadas em report_edits (ADR 0002): abre na versão mais recente; "Guardar" cria uma
-// versão nova; "Ver original" mostra o relatório só a partir dos dados (só leitura).
+// Edições gravadas em report_edits (ADR 0002): abre na versão mais recente; cada alteração é
+// guardada automaticamente (versão nova, só se mudou algo); "Ver original" mostra o relatório só
+// a partir dos dados (só leitura).
 
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
@@ -293,6 +294,11 @@ function RelatorioConteudo() {
   // Assinatura da última versão gravada (ou do "sem edições") — evita versões repetidas.
   const ultimaAssinatura = useRef(assinaturaEdits(EDITS_VAZIAS));
   const deckRef = useRef<HTMLDivElement>(null);
+  // Gravação automática: temporizador do próximo save, save em curso e pedido entretanto.
+  const autoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aGuardarRef = useRef(false);
+  const guardarDeNovo = useRef(false);
+  const ultimoFormador = useRef<string | null>(null);
   const original = modo === "original";
 
   useEffect(() => {
@@ -314,6 +320,8 @@ function RelatorioConteudo() {
           setTextosBase(e.textos);
           setVersao({ createdAt: ed.createdAt, versoes: ed.versoes });
           ultimaAssinatura.current = assinaturaEdits(e);
+          const tr = e.textos["banner:trainers"];
+          ultimoFormador.current = typeof tr === "string" ? tr.trim() : null;
         }
         setData(d);
         fetch(`/api/report/formador-sugestao?${qs}`)
@@ -378,13 +386,25 @@ function RelatorioConteudo() {
 
   const apagar = (pageId: string) => setApagadas((s) => new Set(s).add(pageId));
 
-  /** Nova versão em report_edits com o estado atual (textos lidos do DOM, só o que difere). */
-  /** Grava uma versão nova se houver alterações desde a última (devolve false se falhar).
-   * Chamado pelo botão "Guardar" e antes de cada export — o que se entrega fica sempre gravado
-   * (ADR 0002: não se guardam ficheiros, reexporta-se da última edição). */
-  async function guardar(): Promise<boolean> {
+  /** Grava uma versão nova em report_edits se houver alterações desde a última (devolve false se
+   * falhar). Textos lidos do DOM, só o que difere do gerado. Chamado automaticamente a cada
+   * alteração (auto) e antes de cada export — o que se entrega fica sempre gravado (ADR 0002:
+   * não se guardam ficheiros, reexporta-se da última edição). Os edits são lidos de forma
+   * síncrona, antes de qualquer await — "Ver original" pode chamar e trocar logo a seguir. */
+  async function guardar(opts: { auto?: boolean; keepalive?: boolean } = {}): Promise<boolean> {
+    const { auto = false, keepalive = false } = opts;
     if (!deckRef.current || original || !sigla || !programa) return true;
-    (document.activeElement as HTMLElement | null)?.blur();
+    if (autoTimer.current) {
+      clearTimeout(autoTimer.current);
+      autoTimer.current = null;
+    }
+    if (aGuardarRef.current && !keepalive) {
+      guardarDeNovo.current = true; // volta a correr quando o save em curso acabar
+      return true;
+    }
+    // Não tirar o cursor a quem está a escrever; no export sim, para fechar o campo.
+    if (!auto) (document.activeElement as HTMLElement | null)?.blur();
+    const aEscrever = !!deckRef.current.contains(document.activeElement);
     const edits: ReportEdits = {
       textos: recolherTextos(deckRef.current),
       apagadas: [...apagadas],
@@ -395,28 +415,43 @@ function RelatorioConteudo() {
       retiradas: [...retiradas],
     };
     const assinatura = assinaturaEdits(edits);
-    if (assinatura === ultimaAssinatura.current) {
-      setAviso("Sem alterações desde a última versão gravada.");
-      return true;
-    }
+    // Formador do banner → turmas: só com o campo fechado (não gravar "Du" a meio de "Dulce").
+    const formador = edits.textos["banner:trainers"];
+    const formadorNovo = !aEscrever && typeof formador === "string" && formador.trim() !== ultimoFormador.current;
+    if (assinatura === ultimaAssinatura.current && !formadorNovo) return true;
+    aGuardarRef.current = true;
     setAGuardar(true);
     try {
-      const r = await fetch("/api/report/edits", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sigla, programa, turmas, edits }),
-      }).then((res) => res.json());
-      if (r.error) throw new Error(r.error);
-      ultimaAssinatura.current = assinatura;
-      setVersao((v) => ({ createdAt: r.createdAt, versoes: (v?.versoes ?? 0) + 1 }));
-      setAviso(await gravarFormador(edits.textos["banner:trainers"]));
+      if (assinatura !== ultimaAssinatura.current) {
+        const r = await fetch("/api/report/edits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sigla, programa, turmas, edits }),
+          keepalive, // ao sair da página o pedido tem de sobreviver ao fecho
+        }).then((res) => res.json());
+        if (r.error) throw new Error(r.error);
+        ultimaAssinatura.current = assinatura;
+        setVersao((v) => ({ createdAt: r.createdAt, versoes: (v?.versoes ?? 0) + 1 }));
+      }
+      if (formadorNovo) {
+        ultimoFormador.current = (formador as string).trim();
+        const msg = await gravarFormador(formador);
+        if (msg) setAviso(msg);
+      }
+      if (auto) setAviso((a) => (a?.startsWith("Não foi possível guardar") ? null : a));
       return true;
     } catch (e) {
       console.error(e);
-      setErro("Erro ao guardar as edições.");
+      if (auto) setAviso("Não foi possível guardar as últimas alterações — a tentar de novo na próxima alteração.");
+      else setErro("Erro ao guardar as edições.");
       return false;
     } finally {
+      aGuardarRef.current = false;
       setAGuardar(false);
+      if (guardarDeNovo.current) {
+        guardarDeNovo.current = false;
+        agendarGuardar(0);
+      }
     }
   }
 
@@ -455,9 +490,68 @@ function RelatorioConteudo() {
     setAviso(`Formador "${gravado}" gravado em ${turmas.join(", ")} (sugestão do Resource Guru).`);
   }
 
+  /** Agenda uma gravação automática (adia enquanto houver alterações seguidas). */
+  function agendarGuardar(ms: number) {
+    if (autoTimer.current) clearTimeout(autoTimer.current);
+    autoTimer.current = setTimeout(() => {
+      autoTimer.current = null;
+      void guardarRef.current({ auto: true });
+    }, ms);
+  }
+  // Os listeners e temporizadores chamam sempre a versão mais recente (com o estado atual).
+  const guardarRef = useRef(guardar);
+  useEffect(() => {
+    guardarRef.current = guardar;
+  });
+
+  // Alterações de estado (apagar página, Resumo, cores, rótulos, perguntas) → guardar já.
+  useEffect(() => {
+    if (!data || original) return;
+    agendarGuardar(800);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apagadas, resumos, charts, rotulos, extras, retiradas]);
+
+  // Texto escrito no deck → guardar após 2 s sem escrever, ou logo ao sair do campo.
+  useEffect(() => {
+    const deck = deckRef.current;
+    if (!data || original || !deck) return;
+    const aoEscrever = () => agendarGuardar(2000);
+    const aoSair = () => agendarGuardar(300);
+    deck.addEventListener("input", aoEscrever);
+    deck.addEventListener("focusout", aoSair);
+    return () => {
+      deck.removeEventListener("input", aoEscrever);
+      deck.removeEventListener("focusout", aoSair);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, modo]);
+
+  // Sair da página/separador: gravar o que falta (keepalive) e, se ainda houver algo por gravar,
+  // pedir confirmação ao browser.
+  useEffect(() => {
+    const aoEsconder = () => {
+      if (document.visibilityState === "hidden") void guardarRef.current({ auto: true, keepalive: true });
+    };
+    const antesDeSair = (e: BeforeUnloadEvent) => {
+      if (autoTimer.current || aGuardarRef.current) {
+        void guardarRef.current({ auto: true, keepalive: true });
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("visibilitychange", aoEsconder);
+    window.addEventListener("beforeunload", antesDeSair);
+    return () => {
+      document.removeEventListener("visibilitychange", aoEsconder);
+      window.removeEventListener("beforeunload", antesDeSair);
+    };
+  }, []);
+
   /** Alterna para o original e volta sem perder o que não foi guardado (rascunho dos textos). */
   function alternarOriginal() {
-    if (!original && deckRef.current) setTextosBase(recolherTextos(deckRef.current));
+    if (!original && deckRef.current) {
+      setTextosBase(recolherTextos(deckRef.current));
+      void guardar({ auto: true }); // lê o deck já, antes de trocar
+    }
     setModo(original ? "editado" : "original");
   }
 
@@ -641,9 +735,11 @@ function RelatorioConteudo() {
             <span className="text-xs text-gray-400">
               {original
                 ? "A ver o original (sem edições)"
-                : versao
-                  ? `Versão de ${formatDateTimeLisbon(versao.createdAt)} · ${versao.versoes} ${versao.versoes === 1 ? "versão" : "versões"}`
-                  : "Sem edições guardadas"}
+                : aGuardar
+                  ? "A guardar…"
+                  : versao
+                    ? `Guardado automaticamente · ${formatDateTimeLisbon(versao.createdAt)}`
+                    : "As alterações são guardadas automaticamente"}
             </span>
             {!original && (
               <button
@@ -656,16 +752,6 @@ function RelatorioConteudo() {
             <button onClick={alternarOriginal} className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition">
               {original ? "Voltar às edições" : "Ver original"}
             </button>
-            {!original && (
-              <button
-                onClick={guardar}
-                disabled={aGuardar}
-                className="px-3 py-1.5 rounded-lg border text-sm font-medium transition hover:bg-gray-50 disabled:opacity-50"
-                style={{ borderColor: BRAND.teal, color: BRAND.teal }}
-              >
-                {aGuardar ? "A guardar…" : "Guardar"}
-              </button>
-            )}
             {!original && apagadas.size > 0 && (
               <button onClick={() => setApagadas(new Set())} className="text-xs text-gray-500 hover:text-gray-700 underline">
                 Repor {apagadas.size} página{apagadas.size > 1 ? "s" : ""} apagada{apagadas.size > 1 ? "s" : ""}
