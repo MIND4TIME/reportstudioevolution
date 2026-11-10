@@ -299,6 +299,8 @@ function RelatorioConteudo() {
   const aGuardarRef = useRef(false);
   const guardarDeNovo = useRef(false);
   const ultimoFormador = useRef<string | null>(null);
+  // Último deck montado: ao sair por um link da app o deck já saiu do ecrã, mas o texto ainda se lê.
+  const ultimoDeck = useRef<HTMLDivElement | null>(null);
   const original = modo === "original";
 
   useEffect(() => {
@@ -391,9 +393,33 @@ function RelatorioConteudo() {
    * alteração (auto) e antes de cada export — o que se entrega fica sempre gravado (ADR 0002:
    * não se guardam ficheiros, reexporta-se da última edição). Os edits são lidos de forma
    * síncrona, antes de qualquer await — "Ver original" pode chamar e trocar logo a seguir. */
+  /** Estado atual das edições (textos lidos do deck). */
+  function lerEdits(deck: HTMLElement): ReportEdits {
+    return {
+      textos: recolherTextos(deck),
+      apagadas: [...apagadas],
+      resumos: [...resumos],
+      charts,
+      rotulos,
+      extras: [...extras],
+      retiradas: [...retiradas],
+    };
+  }
+  /** Há alterações por gravar? (para o aviso do browser ao sair) */
+  function porGravar(): boolean {
+    const deck = deckRef.current ?? ultimoDeck.current;
+    if (!deck || original) return false;
+    return aGuardarRef.current || assinaturaEdits(lerEdits(deck)) !== ultimaAssinatura.current;
+  }
+  const porGravarRef = useRef(porGravar);
+  useEffect(() => {
+    porGravarRef.current = porGravar;
+  });
+
   async function guardar(opts: { auto?: boolean; keepalive?: boolean } = {}): Promise<boolean> {
     const { auto = false, keepalive = false } = opts;
-    if (!deckRef.current || original || !sigla || !programa) return true;
+    const deck = deckRef.current ?? ultimoDeck.current;
+    if (!deck || original || !sigla || !programa) return true;
     if (autoTimer.current) {
       clearTimeout(autoTimer.current);
       autoTimer.current = null;
@@ -404,16 +430,8 @@ function RelatorioConteudo() {
     }
     // Não tirar o cursor a quem está a escrever; no export sim, para fechar o campo.
     if (!auto) (document.activeElement as HTMLElement | null)?.blur();
-    const aEscrever = !!deckRef.current.contains(document.activeElement);
-    const edits: ReportEdits = {
-      textos: recolherTextos(deckRef.current),
-      apagadas: [...apagadas],
-      resumos: [...resumos],
-      charts,
-      rotulos,
-      extras: [...extras],
-      retiradas: [...retiradas],
-    };
+    const aEscrever = deck.contains(document.activeElement);
+    const edits = lerEdits(deck);
     const assinatura = assinaturaEdits(edits);
     // Formador do banner → turmas: só com o campo fechado (não gravar "Du" a meio de "Dulce").
     const formador = edits.textos["banner:trainers"];
@@ -515,6 +533,7 @@ function RelatorioConteudo() {
   useEffect(() => {
     const deck = deckRef.current;
     if (!data || original || !deck) return;
+    ultimoDeck.current = deck;
     const aoEscrever = () => agendarGuardar(2000);
     const aoSair = () => agendarGuardar(300);
     deck.addEventListener("input", aoEscrever);
@@ -533,7 +552,7 @@ function RelatorioConteudo() {
       if (document.visibilityState === "hidden") void guardarRef.current({ auto: true, keepalive: true });
     };
     const antesDeSair = (e: BeforeUnloadEvent) => {
-      if (autoTimer.current || aGuardarRef.current) {
+      if (porGravarRef.current()) {
         void guardarRef.current({ auto: true, keepalive: true });
         e.preventDefault();
       }
@@ -543,6 +562,8 @@ function RelatorioConteudo() {
     return () => {
       document.removeEventListener("visibilitychange", aoEsconder);
       window.removeEventListener("beforeunload", antesDeSair);
+      // Sair por um link da app (Relatórios, Definições, Início): não há beforeunload — gravar já.
+      if (autoTimer.current) void guardarRef.current({ auto: true, keepalive: true });
     };
   }, []);
 
