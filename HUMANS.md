@@ -1,0 +1,72 @@
+# ReportStudioEvolution (ReportStudio novo) — HUMANS.md
+
+> Ficha para humanos. **Atualizado:** 2026-11-22 · Atualizar quando o estado, uma plataforma ou um fluxo mudar.
+
+## Num relance
+
+| | |
+|---|---|
+| **Estado** | 🟢 Em produção desde 3 nov 2026 — **mas o código de produção está no branch `worktree-paridade-antigo`** (35 commits à frente do `main`, por juntar) |
+| **Última alteração** | 2026-11-10 — gravação automática das edições do relatório; `INVENTARIO.md` |
+| **Tipo** | Next.js 16 + Neon (base própria) + Supabase (só contrato de leitura) |
+| **Onde corre** | Vercel `reportstudio-m4t.vercel.app` (deploy direto do computador, sem Git) · local `npm run dev` |
+| **Quem usa** | Gonçalo / equipa OP (password da app) |
+| **Dados de clientes** | Sim (respostas de formandos, nomes de clientes) |
+
+## Propósito
+
+Gerar os **relatórios de assessment/evaluation de formação** que hoje o `m4t-op` produz — mesmo conteúdo, secções e
+cálculos — mas com o input obtido **sem intervenção manual**: respostas puxadas do Tally, formador e datas
+derivados do Resource Guru, sem Google Sheets.
+
+## Objetivo
+
+Substituir o circuito antigo (Tally → Sheets → Apps Script → `m4t-op`) por um que corre sozinho, com relatórios
+equivalentes (validado: 40 de 43 iguais; 3 diferem só no nome completo vs apelido).
+
+## Plataformas — de onde lê e o que alimenta
+
+| Plataforma | Direção | Para quê |
+|---|---|---|
+| Tally (API REST) | só lê | Respostas de todos os forms, pull diário |
+| Neon `steep-feather-71057874` | lê/escreve | Base própria (`rse_*`, `report_*`, `rg_tokens`) — igual em local e prod |
+| Supabase `iisvudxjyuciuytlfiva` (produção do m4t-op) | só lê, só schema `rse_contract` | Contrato de leitura (4 views) |
+| Resource Guru (OAuth próprio) | só lê | Formador e datas por turma |
+| Vercel | aloja | App + cron diário 06:30 UTC (ingestão Tally) |
+| PDF / PPTX (jspdf, pptxgenjs) | exporta | Relatórios |
+
+## Fluxos
+
+```mermaid
+flowchart LR
+  TL[Tally API] -->|"cron 06:30 · só depois do cutoff"| ING["/api/ingest/tally"]
+  ING --> DB[(Neon rse_responses)]
+  SB[Supabase m4t-op<br/>schema rse_contract] -->|só leitura| APP
+  RG[Resource Guru] -->|formador · datas| APP
+  DB --> APP[App ReportStudio]
+  CUR["/curadoria<br/>identificadores · overrides · textos"] --> DB
+  APP --> SEL[Seletor Cliente → Programa → Período]
+  SEL --> REL[Relatório<br/>assessment + evaluation] -->|export| OUT[PDF / PPTX]
+```
+
+## Regras que não se quebram
+
+- **Nada pode afetar a produção do ReportStudio atual** (`m4t-op`): só leitura via `rse_contract`, nunca tabelas cruas.
+- Formador/datas em falta nunca escondem uma turma — ficam "por confirmar".
+- Ingestão por pull agendado, nunca webhook nem Sheets.
+
+## Pendentes
+
+- **Juntar o branch `worktree-paridade-antigo` ao `main`** (produção está no branch).
+- Backfill do histórico parte 2 (~5 483 linhas só na Sheet) — precisa dos dados da Sheet do Gonçalo.
+- Edições versionadas + "Ver original" (ADR 0002).
+- Carregar "Ligar ao Resource Guru" no /curadoria de produção (uma vez).
+- Apagar o projeto Supabase antigo `wljjwudodkcyibhrurqi`.
+
+## Ligações
+
+`m4t-op` (produção antiga, fonte do contrato) · `ReportStudio` (gerador antigo em HTML)
+
+## Ler mais
+
+`SESSION_INDEX.md` (no branch de produção está mais atual) · `map.md` · `CONTEXT.md` · `docs/adr/` · `INVENTARIO.md` (branch)
