@@ -13,6 +13,14 @@
 | **Quem usa** | Gonçalo / equipa OP (password da app) |
 | **Dados de clientes** | Sim (respostas de formandos, nomes de clientes) |
 
+## Registo de alterações
+
+> Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
+
+- **2026-11-22** — Criada esta ficha HUMANS (estado, plataformas, fluxos, pendentes).
+- **2026-11-01** — Base própria passa do Supabase para o Neon (ADR 0002)
+- **2026-10-01** — Primeiro commit local (reorganização do workspace, 1 out 2026)
+
 ## Propósito
 
 Gerar os **relatórios de assessment/evaluation de formação** que hoje o `m4t-op` produz — mesmo conteúdo, secções e
