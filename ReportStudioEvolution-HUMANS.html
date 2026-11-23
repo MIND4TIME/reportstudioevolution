@@ -43,6 +43,29 @@ a { color:var(--acc); }
 .novo { background:var(--soft); border-left:3px solid var(--acc); border-radius:6px; padding:8px 12px;
         margin:10px 0 4px; font-size:14px; }
 .novo b { color:var(--acc); }
+.mapa-cols { position:relative; display:grid; grid-template-columns: minmax(0,1fr) 140px minmax(0,1fr); }
+.mapa-cols svg.fios { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+.mapa .col { display:flex; flex-direction:column; gap:4px; position:relative; z-index:1; }
+.mapa .col.proj { grid-column:3; justify-content:space-around; }
+.mapa .grp-t { font-size:11.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:10px 0 2px; }
+.mapa .grp-t:first-child { margin-top:0; }
+.mapa .no { display:flex; align-items:center; justify-content:space-between; gap:6px; text-align:left;
+            border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:18px;
+            padding:5px 12px; font-size:13.5px; cursor:pointer; transition:opacity .15s, border-color .15s; }
+.mapa .no:hover { border-color:var(--acc); }
+.mapa .no .n { font-size:11.5px; color:var(--muted); }
+.mapa .no.sel { background:var(--acc); border-color:var(--acc); color:#fff; }
+.mapa .no.sel .n { color:#fff; }
+.mapa .no.alvo { border-color:var(--acc); color:var(--acc); font-weight:600; }
+.mapa.ativo .no:not(.sel):not(.alvo) { opacity:.3; }
+.mapa path { fill:none; stroke:var(--line); stroke-width:1; }
+.mapa path.on { stroke:var(--acc); stroke-width:2; }
+.mapa path.on.le { stroke-dasharray:5 4; }
+.mapa-info { margin-top:14px; border-top:1px solid var(--line); padding-top:10px; font-size:14px; min-height:40px; }
+.mapa-info table { display:table; }
+.mapa-legenda { font-size:12.5px; color:var(--muted); margin:6px 0 10px; }
+@media (max-width: 800px) { .mapa-cols { grid-template-columns: minmax(0,1fr) 40px minmax(0,1fr); }
+  .mapa .no { font-size:12px; padding:4px 8px; } }
 .filtro { width:100%; padding:7px 10px; margin:4px 0 10px; border:1px solid var(--line); border-radius:6px;
           background:var(--bg); color:var(--fg); font-size:14px; }
 @media (max-width: 800px) {
@@ -55,7 +78,7 @@ a { color:var(--acc); }
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
 <script>
-const MD = "# ReportStudioEvolution (ReportStudio novo) — HUMANS.md\n\n> Ficha para humanos. **Atualizado:** 2026-11-22 · Atualizar quando o estado, uma plataforma ou um fluxo mudar.\n\n## Num relance\n\n| | |\n|---|---|\n| **Estado** | 🟢 Em produção desde 3 nov 2026 — **mas o código de produção está no branch `worktree-paridade-antigo`** (35 commits à frente do `main`, por juntar) |\n| **Última alteração** | 2026-11-10 — gravação automática das edições do relatório; `INVENTARIO.md` |\n| **Tipo** | Next.js 16 + Neon (base própria) + Supabase (só contrato de leitura) |\n| **Onde corre** | Vercel `reportstudio-m4t.vercel.app` (deploy direto do computador, sem Git) · local `npm run dev` |\n| **Quem usa** | Gonçalo / equipa OP (password da app) |\n| **Dados de clientes** | Sim (respostas de formandos, nomes de clientes) |\n\n## Registo de alterações\n\n> Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.\n\n- **2026-11-23** — O pull diário do Tally passa a ser espelho 1:1: uma resposta apagada no Tally sai do ReportStudio no pull seguinte (fica arquivada, recuperável). Retirada a submissão de teste de APGEI_CPCECHO P365 T2.\n- **2026-11-22** — Criada esta ficha HUMANS (estado, plataformas, fluxos, pendentes).\n- **2026-11-01** — Base própria passa do Supabase para o Neon (ADR 0002)\n- **2026-10-01** — Primeiro commit local (reorganização do workspace, 1 out 2026)\n\n## Propósito\n\nGerar os **relatórios de assessment/evaluation de formação** que hoje o `m4t-op` produz — mesmo conteúdo, secções e\ncálculos — mas com o input obtido **sem intervenção manual**: respostas puxadas do Tally, formador e datas\nderivados do Resource Guru, sem Google Sheets.\n\n## Objetivo\n\nSubstituir o circuito antigo (Tally → Sheets → Apps Script → `m4t-op`) por um que corre sozinho, com relatórios\nequivalentes (validado: 40 de 43 iguais; 3 diferem só no nome completo vs apelido).\n\n## Plataformas — de onde lê e o que alimenta\n\n| Plataforma | Direção | Para quê |\n|---|---|---|\n| Tally (API REST) | só lê | Respostas de todos os forms, pull diário |\n| Neon `steep-feather-71057874` | lê/escreve | Base própria (`rse_*`, `report_*`, `rg_tokens`) — igual em local e prod |\n| Supabase `iisvudxjyuciuytlfiva` (produção do m4t-op) | só lê, só schema `rse_contract` | Contrato de leitura (4 views) |\n| Resource Guru (OAuth próprio) | só lê | Formador e datas por turma |\n| Vercel | aloja | App + cron diário 06:30 UTC (ingestão Tally) |\n| PDF / PPTX (jspdf, pptxgenjs) | exporta | Relatórios |\n\n## Fluxos\n\n```mermaid\nflowchart LR\n  TL[Tally API] -->|\"cron 06:30 · só depois do cutoff\"| ING[\"/api/ingest/tally\"]\n  ING --> DB[(Neon rse_responses)]\n  SB[Supabase m4t-op<br/>schema rse_contract] -->|só leitura| APP\n  RG[Resource Guru] -->|formador · datas| APP\n  DB --> APP[App ReportStudio]\n  CUR[\"/curadoria<br/>identificadores · overrides · textos\"] --> DB\n  APP --> SEL[Seletor Cliente → Programa → Período]\n  SEL --> REL[Relatório<br/>assessment + evaluation] -->|export| OUT[PDF / PPTX]\n```\n\n## Regras que não se quebram\n\n- **Nada pode afetar a produção do ReportStudio atual** (`m4t-op`): só leitura via `rse_contract`, nunca tabelas cruas.\n- Formador/datas em falta nunca escondem uma turma — ficam \"por confirmar\".\n- Ingestão por pull agendado, nunca webhook nem Sheets.\n\n## Pendentes\n\n- **Juntar o branch `worktree-paridade-antigo` ao `main`** (produção está no branch).\n- Backfill do histórico parte 2 (~5 483 linhas só na Sheet) — precisa dos dados da Sheet do Gonçalo.\n- Edições versionadas + \"Ver original\" (ADR 0002).\n- Carregar \"Ligar ao Resource Guru\" no /curadoria de produção (uma vez).\n- Apagar o projeto Supabase antigo `wljjwudodkcyibhrurqi`.\n\n## Ligações\n\n`m4t-op` (produção antiga, fonte do contrato) · `ReportStudio` (gerador antigo em HTML)\n\n## Ler mais\n\n`SESSION_INDEX.md` (no branch de produção está mais atual) · `map.md` · `CONTEXT.md` · `docs/adr/` · `INVENTARIO.md` (branch)\n\n## Commits recentes (automático)\n\n> Gerado do git a cada `gerar-humans-html.py` (últimos 3 meses, máx. 25). O resumo para humanos está no Registo de alterações.\n\n- **2026-11-23** `4b06e25` HUMANS: registo de alterações + commits recentes automáticos na página\n- **2026-11-22** `d7b5e51` HUMANS: página HTML interativa com os diagramas (ReportStudioEvolution-HUMANS.html)\n- **2026-11-22** `64d5bb3` HUMANS.md: ficha de estado para humanos (propósito, objetivo, plataformas, fluxos, pendentes)\n- **2026-11-01** `fcc8c6d` Base própria passa do Supabase para o Neon (ADR 0002)\n- **2026-10-01** `4315862` Primeiro commit local (reorganização do workspace, 1 out 2026)\n", VOLTAR = "../projetos-HUMANS.html";
+const MD = "# ReportStudioEvolution (ReportStudio novo) — HUMANS.md\n\n> Ficha para humanos. **Atualizado:** 2026-11-22 · Atualizar quando o estado, uma plataforma ou um fluxo mudar.\n\n## Num relance\n\n| | |\n|---|---|\n| **Estado** | 🟢 Em produção desde 3 nov 2026 — **mas o código de produção está no branch `worktree-paridade-antigo`** (35 commits à frente do `main`, por juntar) |\n| **Última alteração** | 2026-11-10 — gravação automática das edições do relatório; `INVENTARIO.md` |\n| **Tipo** | Next.js 16 + Neon (base própria) + Supabase (só contrato de leitura) |\n| **Onde corre** | Vercel `reportstudio-m4t.vercel.app` (deploy direto do computador, sem Git) · local `npm run dev` |\n| **Quem usa** | Gonçalo / equipa OP (password da app) |\n| **Dados de clientes** | Sim (respostas de formandos, nomes de clientes) |\n\n## Registo de alterações\n\n> Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.\n\n- **2026-11-23** — O pull diário do Tally passa a ser espelho 1:1: uma resposta apagada no Tally sai do ReportStudio no pull seguinte (fica arquivada, recuperável). Retirada a submissão de teste de APGEI_CPCECHO P365 T2.\n- **2026-11-22** — Criada esta ficha HUMANS (estado, plataformas, fluxos, pendentes).\n- **2026-11-01** — Base própria passa do Supabase para o Neon (ADR 0002)\n- **2026-10-01** — Primeiro commit local (reorganização do workspace, 1 out 2026)\n\n## Propósito\n\nGerar os **relatórios de assessment/evaluation de formação** que hoje o `m4t-op` produz — mesmo conteúdo, secções e\ncálculos — mas com o input obtido **sem intervenção manual**: respostas puxadas do Tally, formador e datas\nderivados do Resource Guru, sem Google Sheets.\n\n## Objetivo\n\nSubstituir o circuito antigo (Tally → Sheets → Apps Script → `m4t-op`) por um que corre sozinho, com relatórios\nequivalentes (validado: 40 de 43 iguais; 3 diferem só no nome completo vs apelido).\n\n## Plataformas — de onde lê e o que alimenta\n\n| Plataforma | Direção | Para quê |\n|---|---|---|\n| Tally (API REST) | só lê | Respostas de todos os forms, pull diário |\n| Neon `steep-feather-71057874` | lê/escreve | Base própria (`rse_*`, `report_*`, `rg_tokens`) — igual em local e prod |\n| Supabase `iisvudxjyuciuytlfiva` (produção do m4t-op) | só lê, só schema `rse_contract` | Contrato de leitura (4 views) |\n| Resource Guru (OAuth próprio) | só lê | Formador e datas por turma |\n| Vercel | aloja | App + cron diário 06:30 UTC (ingestão Tally) |\n| PDF / PPTX (jspdf, pptxgenjs) | exporta | Relatórios |\n\n## Fluxos\n\n```mermaid\nflowchart LR\n  TL[Tally API] -->|\"cron 06:30 · só depois do cutoff\"| ING[\"/api/ingest/tally\"]\n  ING --> DB[(Neon rse_responses)]\n  SB[Supabase m4t-op<br/>schema rse_contract] -->|só leitura| APP\n  RG[Resource Guru] -->|formador · datas| APP\n  DB --> APP[App ReportStudio]\n  CUR[\"/curadoria<br/>identificadores · overrides · textos\"] --> DB\n  APP --> SEL[Seletor Cliente → Programa → Período]\n  SEL --> REL[Relatório<br/>assessment + evaluation] -->|export| OUT[PDF / PPTX]\n```\n\n## Regras que não se quebram\n\n- **Nada pode afetar a produção do ReportStudio atual** (`m4t-op`): só leitura via `rse_contract`, nunca tabelas cruas.\n- Formador/datas em falta nunca escondem uma turma — ficam \"por confirmar\".\n- Ingestão por pull agendado, nunca webhook nem Sheets.\n\n## Pendentes\n\n- **Juntar o branch `worktree-paridade-antigo` ao `main`** (produção está no branch).\n- Backfill do histórico parte 2 (~5 483 linhas só na Sheet) — precisa dos dados da Sheet do Gonçalo.\n- Edições versionadas + \"Ver original\" (ADR 0002).\n- Carregar \"Ligar ao Resource Guru\" no /curadoria de produção (uma vez).\n- Apagar o projeto Supabase antigo `wljjwudodkcyibhrurqi`.\n\n## Ligações\n\n`m4t-op` (produção antiga, fonte do contrato) · `ReportStudio` (gerador antigo em HTML)\n\n## Ler mais\n\n`SESSION_INDEX.md` (no branch de produção está mais atual) · `map.md` · `CONTEXT.md` · `docs/adr/` · `INVENTARIO.md` (branch)\n\n## Commits recentes (automático)\n\n> Gerado do git a cada `gerar-humans-html.py` (últimos 3 meses, máx. 25). O resumo para humanos está no Registo de alterações.\n\n- **2026-11-23** `981c67f` HUMANS: pull do Tally em espelho 1:1 (submissões apagadas saem do ReportStudio)\n- **2026-11-23** `4b06e25` HUMANS: registo de alterações + commits recentes automáticos na página\n- **2026-11-22** `d7b5e51` HUMANS: página HTML interativa com os diagramas (ReportStudioEvolution-HUMANS.html)\n- **2026-11-22** `64d5bb3` HUMANS.md: ficha de estado para humanos (propósito, objetivo, plataformas, fluxos, pendentes)\n- **2026-11-01** `fcc8c6d` Base própria passa do Supabase para o Neon (ADR 0002)\n- **2026-10-01** `4315862` Primeiro commit local (reorganização do workspace, 1 out 2026)\n", VOLTAR = "../projetos-HUMANS.html";
 const doc = document.getElementById('doc'), nav = document.getElementById('nav');
 const tmp = document.createElement('div'); tmp.innerHTML = marked.parse(MD);
 
@@ -105,6 +128,76 @@ doc.querySelectorAll('table').forEach(t => {
   t.before(i);
 });
 
+// Mapa interativo ferramentas → projetos (bloco ```mapa: "# Grupo" e "Ferramenta > projeto | direção | para quê").
+doc.querySelectorAll('pre code.language-mapa').forEach(c => {
+  const grupos = [], lig = []; let g = null;
+  for (const l of c.textContent.split('\n').map(x => x.trim()).filter(Boolean)) {
+    if (l.startsWith('#')) { g = { nome: l.replace(/^#+\s*/, ''), ferr: [] }; grupos.push(g); continue; }
+    const m = l.match(/^(.+?)\s*>\s*(.+?)\s*\|\s*(.*?)\s*\|\s*(.*)$/); if (!m) continue;
+    if (!g) { g = { nome: '', ferr: [] }; grupos.push(g); }
+    if (!g.ferr.includes(m[1])) g.ferr.push(m[1]);
+    lig.push({ f: m[1], p: m[2], dir: m[3], txt: m[4] });
+  }
+  const ordemF = grupos.flatMap(x => x.ferr);
+  // Projetos ordenados pela posição média das ferramentas que os alimentam (menos cruzamentos).
+  const projs = [...new Set(lig.map(x => x.p))].map(p => {
+    const is = lig.filter(x => x.p === p).map(x => ordemF.indexOf(x.f));
+    return { p, m: is.reduce((a, b) => a + b, 0) / is.length };
+  }).sort((a, b) => a.m - b.m).map(x => x.p);
+  const pagina = p => encodeURIComponent(p) + '/' + p.trim().replace(/\s+/g, '-') + '-HUMANS.html';
+  const esc = t => t.replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+  const le = d => /^(só lê|lê$|lê \(|lê ·|importado|ainda)/.test(d) && !/escreve|envia|publica/.test(d);
+
+  const box = document.createElement('div'); box.className = 'mapa';
+  box.innerHTML = '<p class="mapa-legenda">Linha cheia = escreve/alimenta · tracejada = só lê.</p>' +
+    '<div class="mapa-cols"><svg class="fios"></svg><div class="col ferr"></div><div class="col proj"></div></div>' +
+    '<div class="mapa-info">Clica numa ferramenta (esquerda) ou num projeto (direita).</div>';
+  const cols = box.querySelector('.mapa-cols'), svg = box.querySelector('svg'), info = box.querySelector('.mapa-info');
+  const cF = box.querySelector('.col.ferr'), cP = box.querySelector('.col.proj');
+  const nos = { f: {}, p: {} };
+  const botao = (tipo, nome, n) => {
+    const b = document.createElement('button'); b.className = 'no'; b.type = 'button';
+    b.innerHTML = `<span>${esc(nome)}</span><span class="n">${n}</span>`;
+    b.onclick = () => escolher(tipo, nome); nos[tipo][nome] = b; return b;
+  };
+  for (const gr of grupos) {
+    const t = document.createElement('div'); t.className = 'grp-t'; t.textContent = gr.nome; cF.appendChild(t);
+    gr.ferr.forEach(f => cF.appendChild(botao('f', f, lig.filter(x => x.f === f).length)));
+  }
+  projs.forEach(p => cP.appendChild(botao('p', p, lig.filter(x => x.p === p).length)));
+  c.parentElement.replaceWith(box);
+
+  let sel = null;
+  function desenhar() {
+    const r0 = cols.getBoundingClientRect(); if (!r0.width) return;
+    svg.innerHTML = lig.map(x => {
+      const a = nos.f[x.f].getBoundingClientRect(), b = nos.p[x.p].getBoundingClientRect();
+      const x1 = a.right - r0.left, y1 = a.top + a.height / 2 - r0.top, x2 = b.left - r0.left, y2 = b.top + b.height / 2 - r0.top;
+      const on = sel && (sel.tipo === 'f' ? x.f === sel.nome : x.p === sel.nome);
+      return `<path class="${on ? 'on' : ''} ${le(x.dir) ? 'le' : ''}" d="M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}"/>`;
+    }).join('');
+    // Ligações selecionadas por cima das outras.
+    svg.querySelectorAll('path.on').forEach(p => svg.appendChild(p));
+  }
+  function escolher(tipo, nome) {
+    sel = sel && sel.tipo === tipo && sel.nome === nome ? null : { tipo, nome };
+    box.classList.toggle('ativo', !!sel);
+    box.querySelectorAll('.no').forEach(b => b.classList.remove('sel', 'alvo'));
+    if (!sel) { info.textContent = 'Clica numa ferramenta (esquerda) ou num projeto (direita).'; desenhar(); return; }
+    nos[tipo][nome].classList.add('sel');
+    const ls = lig.filter(x => tipo === 'f' ? x.f === nome : x.p === nome);
+    ls.forEach(x => (tipo === 'f' ? nos.p[x.p] : nos.f[x.f]).classList.add('alvo'));
+    const outro = x => tipo === 'f' ? `<a href="${pagina(x.p)}">${esc(x.p)}</a>` : esc(x.f);
+    info.innerHTML = `<b>${esc(nome)}</b> ${tipo === 'f' ? 'alimenta' : 'depende de'} ${ls.length}:` +
+      '<table><tbody>' + ls.map(x => `<tr><td>${outro(x)}</td><td>${esc(x.dir)}</td><td>${esc(x.txt)}</td></tr>`).join('') +
+      '</tbody></table>' + (tipo === 'p' ? `<p><a href="${pagina(nome)}">Abrir a página de ${esc(nome)} →</a></p>` : '');
+    desenhar();
+  }
+  addEventListener('resize', desenhar);
+  new ResizeObserver(desenhar).observe(cols);
+  requestAnimationFrame(desenhar);
+});
+
 // Diagramas: desenhar e dar zoom/arrastar/ecrã inteiro.
 doc.querySelectorAll('pre code.language-mermaid').forEach(c => {
   const box = document.createElement('div'); box.className = 'diag';
@@ -141,7 +234,13 @@ function ligarZoom(box) {
     };
     box.addEventListener('fullscreenchange', () => setTimeout(() => { pz.resize(); pz.fit(); pz.center(); }, 50));
     addEventListener('resize', () => { pz.resize(); pz.fit(); pz.center(); });
-    if (!(pz.getZoom() > 0)) setTimeout(() => { pz.resize(); pz.fit(); pz.center(); }, 300);
+    // Se o zoom não conseguir medir o desenho (fica em branco), desliga-o e mostra o diagrama simples.
+    setTimeout(() => {
+      if (!(pz.getZoom() > 0) || !isFinite(pz.getZoom())) { pz.resize(); pz.fit(); pz.center(); }
+      const r = svg.querySelector('.svg-pan-zoom_viewport')?.getBoundingClientRect();
+      if (!r || r.width < 5 || r.height < 5) { pz.destroy(); box.querySelector('.ferr').style.display = 'none';
+        svg.querySelector('.svg-pan-zoom_viewport')?.removeAttribute('transform'); svg.style.overflow = 'auto'; }
+    }, 400);
     // Reabrir um bloco recolhido volta a ajustar o diagrama.
     box.closest('section')?.querySelector('h2')?.addEventListener('click', () =>
       setTimeout(() => { pz.resize(); pz.fit(); pz.center(); }, 30));
