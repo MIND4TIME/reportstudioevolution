@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, upsertResponses } from "@/lib/db";
+import { db, upsertResponses, espelharForm } from "@/lib/db";
 import { listAllForms, fetchFormSubmissions, extractSubmissions } from "@/lib/tally";
 import { parseIdentifier, isUnresolved } from "@/lib/parse-identifier";
 import { COOKIE_SESSAO, tokenValido } from "@/lib/sessao";
@@ -17,6 +17,10 @@ import { inferirTipoForm, inferirLingua } from "@/lib/forms";
 // (rse_meta.historico_cutoff, escrito pela migração do 05). Sem isto, o pull reescrevia as
 // respostas já migradas com uma chave diferente (question_id real do Tally vs o texto da
 // pergunta que o 05 usou) e duplicava-as em vez de as ignorar.
+//
+// Espelho 1:1 (23 nov 2026): depois de ler um form inteiro sem erro, retira o que o pull tinha
+// gravado e o Tally já não devolve (submissão apagada, resposta removida numa edição) — ver
+// espelharForm em lib/db.ts. Só mexe em origem 'tally_api'; histórico migrado e Sheets ficam.
 
 function isEnabled() {
   return process.env.RSE_INGEST_ENABLED === "true";
@@ -52,6 +56,10 @@ export async function GET(req: NextRequest) {
     submissionsAposCorte: 0,
     rowsWritten: 0,
     rowsPendentesPorResolver: 0,
+    submissoesRemovidas: [] as { form: string; submissionId: string }[],
+    linhasRemovidas: 0,
+    avisosEspelho: [] as string[],
+    formsDesaparecidos: [] as string[],
     errors: [] as string[],
   };
 
@@ -112,6 +120,7 @@ export async function GET(req: NextRequest) {
             question: a.question,
             answer_value: a.answerValue,
             answer_text: a.answerText,
+            origem: "tally_api" as const,
           }));
         });
 
@@ -119,11 +128,31 @@ export async function GET(req: NextRequest) {
           await upsertResponses(rows);
         }
         summary.rowsWritten += dryRun ? 0 : rows.length;
+
+        // Espelho: tudo o que o Tally devolveu agora (uma entrada mínima por submissão sem
+        // respostas, para não a confundir com uma apagada).
+        const presentes = submissions.flatMap((sub): { submission_id: string; question_id: string | null; question: string | null }[] =>
+          sub.answers.length > 0
+            ? sub.answers.map((a) => ({ submission_id: sub.submissionId, question_id: a.questionId, question: a.question }))
+            : [{ submission_id: sub.submissionId, question_id: null, question: null }],
+        );
+        const espelho = await espelharForm(form.id, cutoff, presentes, !dryRun);
+        if (espelho.bloqueado) summary.avisosEspelho.push(`form ${form.id} (${form.name}): ${espelho.bloqueado}`);
+        else {
+          summary.submissoesRemovidas.push(...espelho.submissoesARetirar.map((s) => ({ form: form.id, submissionId: s })));
+          summary.linhasRemovidas += espelho.linhasARetirar;
+        }
         summary.formsProcessed += 1;
       } catch (e: unknown) {
         summary.errors.push(`form ${form.id} (${form.name}): ${(e as Error).message}`);
       }
     }
+
+    // Form apagado inteiro no Tally: não se retira sozinho (pode ser um form arquivado de
+    // propósito) — fica só o aviso.
+    const idsTally = new Set(forms.map((f) => f.id));
+    const comRespostas = (await db()`select distinct tally_form_id from rse_responses where origem = 'tally_api'`) as { tally_form_id: string }[];
+    summary.formsDesaparecidos = comRespostas.map((r) => r.tally_form_id).filter((id) => !idsTally.has(id));
 
     return NextResponse.json(summary);
   } catch (e: unknown) {

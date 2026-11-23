@@ -19,7 +19,7 @@ export async function GET() {
              bool_or(sigla is null or programa is null or turma is null) as sem_id,
              bool_or(section is null) as sem_seccao,
              max(sigla) as sigla, max(programa) as programa, max(turma) as turma
-      from rse_responses where submission_id is not null and (origem is null or origem = 'tally')
+      from rse_responses where submission_id is not null and (origem is null or origem in ('tally', 'tally_api'))
       group by 1, 2`) as {
       tally_form_id: string;
       submission_id: string;

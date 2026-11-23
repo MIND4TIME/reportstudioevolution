@@ -31,7 +31,90 @@ export interface ResponseRow {
   question: string | null;
   answer_value: number | null;
   answer_text: string | null;
-  origem?: "tally" | "sheet_manual" | "legacy" | null;
+  origem?: "tally" | "tally_api" | "sheet_manual" | "legacy" | null;
+}
+
+export interface EspelhoForm {
+  submissoesARetirar: string[];
+  linhasARetirar: number;
+  /** Retirado de facto (false em dry-run ou quando a proteção travou). */
+  aplicado: boolean;
+  bloqueado: string | null;
+}
+
+/**
+ * Espelho 1:1 de um form do Tally: retira de rse_responses as linhas que o pull gravou
+ * (origem 'tally_api', depois do corte) e que o Tally já não devolve — submissão apagada, ou
+ * resposta que desapareceu numa edição. Cada linha retirada fica em rse_responses_removidas.
+ *
+ * Só chamar depois de ler o form inteiro do Tally sem erro: `presentes` tem de ser a lista
+ * completa. Proteção: se for retirar mais do que max(5, 20%) das submissões que a base tem
+ * deste form, não retira nada e devolve `bloqueado` (um Tally a devolver vazio por engano não
+ * esvazia a base).
+ */
+export async function espelharForm(
+  formId: string,
+  cutoff: string | null,
+  presentes: { submission_id: string; question_id: string | null; question: string | null }[],
+  aplicar: boolean,
+): Promise<EspelhoForm> {
+  const p = JSON.stringify(presentes);
+  const alvo = (await db()`
+    with presentes as (
+      select * from jsonb_to_recordset(${p}::jsonb) as x(submission_id text, question_id text, question text)
+    )
+    select r.submission_id,
+           not exists (select 1 from presentes s where s.submission_id = r.submission_id) as submissao_apagada
+    from rse_responses r
+    where r.tally_form_id = ${formId} and r.origem = 'tally_api'
+      and (${cutoff}::timestamptz is null or r.submitted_at > ${cutoff}::timestamptz)
+      and not exists (
+        select 1 from presentes s
+        where s.submission_id = r.submission_id
+          and s.question_id is not distinct from r.question_id and s.question is not distinct from r.question)
+  `) as { submission_id: string; submissao_apagada: boolean }[];
+
+  const submissoesARetirar = [...new Set(alvo.filter((a) => a.submissao_apagada).map((a) => a.submission_id))];
+  const resultado: EspelhoForm = { submissoesARetirar, linhasARetirar: alvo.length, aplicado: false, bloqueado: null };
+  if (alvo.length === 0) return resultado;
+
+  const [{ n }] = (await db()`
+    select count(distinct submission_id)::int as n from rse_responses
+    where tally_form_id = ${formId} and origem = 'tally_api'
+      and (${cutoff}::timestamptz is null or submitted_at > ${cutoff}::timestamptz)
+  `) as { n: number }[];
+  const limite = Math.max(5, Math.ceil(n * 0.2));
+  if (submissoesARetirar.length > limite) {
+    resultado.bloqueado = `ia retirar ${submissoesARetirar.length} de ${n} submissões (limite ${limite}) — não retirei nada; confirmar no Tally`;
+    return resultado;
+  }
+  if (!aplicar) return resultado;
+
+  await db()`
+    with presentes as (
+      select * from jsonb_to_recordset(${p}::jsonb) as x(submission_id text, question_id text, question text)
+    ),
+    alvo as (
+      select r.* from rse_responses r
+      where r.tally_form_id = ${formId} and r.origem = 'tally_api'
+        and (${cutoff}::timestamptz is null or r.submitted_at > ${cutoff}::timestamptz)
+        and not exists (
+          select 1 from presentes s
+          where s.submission_id = r.submission_id
+            and s.question_id is not distinct from r.question_id and s.question is not distinct from r.question)
+    ),
+    arquivo as (
+      insert into rse_responses_removidas (tally_form_id, submission_id, linha, motivo)
+      select a.tally_form_id, a.submission_id, to_jsonb(a.*),
+             case when exists (select 1 from presentes s where s.submission_id = a.submission_id)
+                  then 'resposta_ja_nao_existe_no_tally' else 'submissao_apagada_no_tally' end
+      from alvo a
+      returning 1
+    )
+    delete from rse_responses r using alvo where r.id = alvo.id
+  `;
+  resultado.aplicado = true;
+  return resultado;
 }
 
 /** Upsert em massa de rse_responses (chave: submission_id, question_id, question) — uma ida ao

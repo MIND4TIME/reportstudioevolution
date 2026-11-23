@@ -605,7 +605,7 @@ function LigacoesSection() {
       const r = await fetch("/api/ingest/tally").then((res) => res.json());
       if (r.error) throw new Error(r.error);
       setTally(
-        `${r.dryRun ? "Simulação (ingestão desligada) — " : ""}${r.formsProcessed} formulários, ${r.submissoesAposCorte ?? r.submissionsAposCorte} respostas novas, ${r.rowsWritten} linhas gravadas${r.rowsPendentesPorResolver ? `, ${r.rowsPendentesPorResolver} sem identificador` : ""}${r.errors?.length ? ` · ${r.errors.length} erros` : ""}.`,
+        `${r.dryRun ? "Simulação (ingestão desligada) — " : ""}${r.formsProcessed} formulários, ${r.submissoesAposCorte ?? r.submissionsAposCorte} respostas novas, ${r.rowsWritten} linhas gravadas${r.rowsPendentesPorResolver ? `, ${r.rowsPendentesPorResolver} sem identificador` : ""}${r.submissoesRemovidas?.length ? `, ${r.submissoesRemovidas.length} apagadas no Tally retiradas` : ""}${r.avisosEspelho?.length ? ` · ${r.avisosEspelho.length} avisos (limpeza travada)` : ""}${r.errors?.length ? ` · ${r.errors.length} erros` : ""}.`,
       );
     } catch (e) {
       setTally(`Erro: ${(e as Error).message}`);

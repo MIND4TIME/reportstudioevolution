@@ -55,6 +55,7 @@ Segredos guardados **na base** (Neon), não em env: `report_passwords` (hash PBK
 | 009_formadores | `report_formadores` (sigla + nome) |
 | 010_regras_client | `rse_regras_client` |
 | 011_passwords | `report_passwords` |
+| 012_espelho_tally | `rse_responses_removidas` (linhas retiradas pelo espelho 1:1 com o Tally, em jsonb; marca as do pull como `origem = 'tally_api'`) |
 
 Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` (só se vazias).
 
@@ -104,5 +105,6 @@ idempotente) · `copy-supabase-to-neon.mjs` (histórico) · `vercel-env.sh` (env
 | 3 nov | Vercel + ecrã `/entrar`; fila de respostas sem identificador; Resource Guru + cron Tally; import Sheets; editor da curadoria; Definições/exceções/verificação Tally↔RS; MATRIX; secção das respostas; formadores (lista, sigla/nome); barra M4T; seletor novo; recuperação de submissões só nas Sheets; `?client=` mal codificado |
 | 4 nov | Regras para `?client=` mal formado (propõe → confirma); Curadoria passa a separador das Definições; Definições → Passwords (sem mexer na Vercel); "Ler o Tally agora" valida sessão pela chave da base; arquivo reabre turma nova |
 | 9–10 nov | Gravação automática das edições (sem botão Guardar; grava ao sair por link da app) |
+| 23 nov | Pull do Tally em espelho 1:1: retira (e arquiva em `rse_responses_removidas`) o que foi apagado no Tally; proteção max(5, 20%) por form |
 
 Manter: ao fechar trabalho, acrescentar 1 linha aqui e atualizar a §1 se surgir variável nova.
