@@ -31,12 +31,27 @@ async function valido(token: string | undefined, porta: Porta, chave: string): P
   return !!fresca && fresca !== chave && (await tokenValido(token, fresca));
 }
 
+/** Comparação em tempo (quase) constante — o Edge runtime não tem timingSafeEqual. */
+function tokenIgual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (LIVRES.includes(pathname)) return NextResponse.next();
   // Cron diário da Vercel (não tem sessão): só a ingestão do Tally, só com o CRON_SECRET.
   const cron = process.env.CRON_SECRET;
   if (cron && pathname === "/api/ingest/tally" && req.headers.get("authorization") === `Bearer ${cron}`) return NextResponse.next();
+
+  // QUALIS (Apps Script, sem sessão): só esta rota, só com o seu token; a rota volta a validá-lo.
+  // Sem RSE_QUALIS_TOKEN não passa nada (falha fechada).
+  const qualis = process.env.RSE_QUALIS_TOKEN;
+  if (qualis && pathname === "/api/qualis/medias" && tokenIgual(req.headers.get("authorization") ?? "", `Bearer ${qualis}`)) {
+    return NextResponse.next();
+  }
 
   // 1.ª porta: a app.
   let password: string | null, pwDef: string | null;
