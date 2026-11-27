@@ -73,6 +73,16 @@ interface Linha {
   final: Final | null;
 }
 
+/** Iniciais dos formadores que vêm das perguntas ("O formador Gonçalo Fidalgo…" → GF). */
+function quemAuto(l: Linha): string {
+  return Object.keys(l.final?.porFormador ?? l.porFormador ?? {})
+    .map((n) => {
+      const p = n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().split(/\s+/);
+      return (p[0][0] + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase();
+    })
+    .join(", ");
+}
+
 const vazio = { novoIdent: "", excluida: false, nps: "", formador: "", nota: "", mes: "", quem: "" };
 
 export default function QualisPage() {
@@ -297,6 +307,7 @@ export default function QualisPage() {
                           {r?.novoIdent && <Badge cor="laranja">conta para {r.novoIdent}</Badge>}
                           {r?.manual && <Badge cor="teal">adicionada à mão</Badge>}
                           {f?.fixo && <Badge cor="laranja">valores fixos</Badge>}
+                          {r?.quem && !r.manual && <Badge cor="teal">{r.quem}</Badge>}
                           {!r && <Badge cor="cinza">automática</Badge>}
                         </td>
                         <td className="py-2 text-right">
@@ -365,17 +376,20 @@ export default function QualisPage() {
               <p className="text-xs text-gray-500 mb-1">Valores fixos — substituem a média calculada (vazio = usar a média)</p>
               {camposValores({ nps: editar.nps, formador: editar.formador })}
             </div>
-            {editar.regra?.manual && (
-              <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-gray-500">
+                Quem deu? — uma linha por formador na folha
+                <input className={inp} value={form.quem} placeholder={quemAuto(editar) || "ex.: DS, GF"} onChange={(e) => setForm({ ...form, quem: e.target.value })} />
+              </label>
+              {editar.regra?.manual && (
                 <label className="text-xs text-gray-500">
                   Mês (OP_ID)
                   <input type="month" className={inp} value={form.mes} onChange={(e) => setForm({ ...form, mes: e.target.value })} />
                 </label>
-                <label className="text-xs text-gray-500">
-                  Quem deu? (iniciais)
-                  <input className={inp} value={form.quem} placeholder="ex.: GF" onChange={(e) => setForm({ ...form, quem: e.target.value })} />
-                </label>
-              </div>
+              )}
+            </div>
+            {quemAuto(editar) && !form.quem && (
+              <p className="text-xs text-gray-400">Os formadores vêm das perguntas ({quemAuto(editar)}) — só preenchas para mudar.</p>
             )}
             <label className="block text-xs text-gray-500">
               Nota (opcional)
@@ -415,7 +429,7 @@ export default function QualisPage() {
             </label>
             <label className="text-xs text-gray-500">
               Quem deu? (iniciais)
-              <input className={inp} value={form.quem} placeholder="ex.: GF" onChange={(e) => setForm({ ...form, quem: e.target.value })} />
+              <input className={inp} value={form.quem} placeholder="ex.: GF ou DS, GF" onChange={(e) => setForm({ ...form, quem: e.target.value })} />
             </label>
           </div>
           {camposValores()}

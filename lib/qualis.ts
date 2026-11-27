@@ -145,9 +145,9 @@ export function aplicarRegrasQualis(
     if (r.manual && !out.has(id)) out.set(id, nova(id));
     const o = out.get(id);
     if (!o) continue;
+    if (r.quem) o.quem = r.quem; // formadores da turma (iniciais, ex. "DS, GF") → uma linha por formador na folha
     if (r.manual) {
       o.manual = true;
-      o.quem = r.quem;
       if (r.mes && !o.primeira) o.primeira = new Date(Date.UTC(+r.mes.slice(0, 4), +r.mes.slice(4) - 1, 15)).toISOString();
     }
     if (r.nps != null || r.formador != null) o.fixo = { nps: r.nps, formador: r.formador };

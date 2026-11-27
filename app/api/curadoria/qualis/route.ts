@@ -52,7 +52,8 @@ export async function POST(req: NextRequest) {
     if (mes) mes = mes.replace(/[^0-9]/g, "");
     if (mes && !/^\d{6}$/.test(mes)) return NextResponse.json({ error: "O mês tem de ser AAAA-MM." }, { status: 400 });
     if (manual && !mes) return NextResponse.json({ error: "Uma turma adicionada à mão precisa do mês (para o OP_ID)." }, { status: 400 });
-    const quem = txt(b.quem)?.toUpperCase() ?? null;
+    // "ds,gf" / "DS GF" / "DS; GF" → "DS, GF"
+    const quem = txt(b.quem)?.toUpperCase().split(/[\s,;/]+/).filter(Boolean).join(", ") || null;
     await db()`
       insert into qualis_turmas (ident, novo_ident, excluida, manual, mes, nps, formador, quem, nota)
       values (${ident}, ${novoIdent}, ${b.excluida === true}, ${manual}, ${mes}, ${nps}, ${formador}, ${quem}, ${txt(b.nota)})

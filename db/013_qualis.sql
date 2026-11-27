@@ -15,7 +15,7 @@ create table if not exists qualis_turmas (
   mes text check (mes is null or mes ~ '^[0-9]{6}$'),
   nps numeric check (nps is null or nps between 0 and 5),
   formador numeric check (formador is null or formador between 0 and 5),
-  quem text,              -- manual: iniciais do formador ("quem deu?"), opcional
+  quem text,              -- iniciais dos formadores ("quem deu?"), ex. "DS, GF" → uma linha por formador
   nota text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
