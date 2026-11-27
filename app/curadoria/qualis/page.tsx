@@ -45,6 +45,11 @@ interface Dados {
 
 type Filtro = "todas" | "regra" | "excluidas" | "manuais";
 
+interface Sugestao {
+  relatorio: { siglas: string[]; fonte: string; texto: string } | null;
+  rg: { ligado: boolean; cliente?: string | null; sugestoes?: { sigla: string; nome: string; sessoes: number }[]; aviso?: string } | null;
+}
+
 const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("pt-PT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
 const mesDe = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-PT", { month: "short", year: "numeric", timeZone: "Europe/Lisbon" }) : "—");
 
@@ -83,6 +88,67 @@ function quemAuto(l: Linha): string {
     .join(", ");
 }
 
+/** Opções de "quem deu?" para escolher com um clique: das perguntas, do relatório e do Resource Guru. */
+function SugestoesQuem({
+  perguntas,
+  sug,
+  escolhidos,
+  onAlternar,
+}: {
+  perguntas: string;
+  sug: Sugestao | "a carregar" | null;
+  escolhidos: string[];
+  onAlternar: (sigla: string) => void;
+}) {
+  const fontes: { rotulo: string; siglas: { sigla: string; extra?: string }[] }[] = [];
+  if (perguntas) fontes.push({ rotulo: "Perguntas do formulário", siglas: perguntas.split(", ").map((s) => ({ sigla: s })) });
+  if (sug && sug !== "a carregar") {
+    if (sug.relatorio?.siglas.length)
+      fontes.push({
+        rotulo: sug.relatorio.fonte === "override" ? "Relatório (corrigido à mão)" : "Relatório (Resource Guru)",
+        siglas: sug.relatorio.siglas.map((s) => ({ sigla: s })),
+      });
+    if (sug.rg?.sugestoes?.length)
+      fontes.push({
+        rotulo: `Resource Guru — bookings${sug.rg.cliente ? ` de ${sug.rg.cliente}` : ""}`,
+        siglas: sug.rg.sugestoes.map((s) => ({ sigla: s.sigla, extra: `${s.sessoes} sess.` })),
+      });
+  }
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs text-gray-500">Sugestões — clica para escolher (podes escolher mais do que um)</p>
+      {sug === "a carregar" && <p className="text-xs text-gray-400">A procurar no relatório e no Resource Guru…</p>}
+      {fontes.map((f) => (
+        <div key={f.rotulo} className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-gray-400 w-48 shrink-0">{f.rotulo}</span>
+          {f.siglas.map(({ sigla, extra }) => {
+            const on = escolhidos.includes(sigla);
+            return (
+              <button
+                key={sigla}
+                type="button"
+                onClick={() => onAlternar(sigla)}
+                className="px-2.5 py-1 rounded-full text-xs font-medium border"
+                style={on ? { background: BRAND.teal, color: "white", borderColor: BRAND.teal } : { borderColor: "#e5e7eb", color: "#374151" }}
+              >
+                {on ? "✓ " : ""}
+                {sigla}
+                {extra && <span className={on ? "opacity-80" : "text-gray-400"}> · {extra}</span>}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      {sug !== "a carregar" && fontes.length === 0 && (
+        <p className="text-xs text-gray-400">
+          Sem sugestões{sug && sug.rg && !sug.rg.ligado ? " (Resource Guru não ligado — Curadoria → Ligar ao Resource Guru)" : ""}. Escreve as iniciais à mão.
+        </p>
+      )}
+      {sug && sug !== "a carregar" && sug.rg?.aviso && <p className="text-xs text-gray-400">{sug.rg.aviso}</p>}
+    </div>
+  );
+}
+
 const vazio = { novoIdent: "", excluida: false, nps: "", formador: "", nota: "", mes: "", quem: "" };
 
 export default function QualisPage() {
@@ -95,6 +161,7 @@ export default function QualisPage() {
   const [form, setForm] = useState({ ...vazio, ident: "" });
   const [aGuardar, setAGuardar] = useState(false);
   const [erroForm, setErroForm] = useState<string | null>(null);
+  const [sug, setSug] = useState<Sugestao | "a carregar" | null>(null);
 
   const carregar = useCallback(
     () =>
@@ -155,6 +222,18 @@ export default function QualisPage() {
     });
     setErroForm(null);
     setEditar(l);
+    setSug("a carregar");
+    fetch(`/api/curadoria/qualis/sugestao?ident=${encodeURIComponent(l.ident)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => setSug(j.error ? null : j))
+      .catch(() => setSug(null));
+  }
+
+  /** Liga/desliga uma sigla no "quem deu?" (ex.: "DS, GF"). */
+  function alternarQuem(sigla: string) {
+    const atual = form.quem.toUpperCase().split(/[\s,;/]+/).filter(Boolean);
+    const nova = atual.includes(sigla) ? atual.filter((x) => x !== sigla) : [...atual, sigla];
+    setForm({ ...form, quem: nova.join(", ") });
   }
 
   async function gravar(manual: boolean) {
@@ -388,9 +467,12 @@ export default function QualisPage() {
                 </label>
               )}
             </div>
-            {quemAuto(editar) && !form.quem && (
-              <p className="text-xs text-gray-400">Os formadores vêm das perguntas ({quemAuto(editar)}) — só preenchas para mudar.</p>
-            )}
+            <SugestoesQuem
+              perguntas={quemAuto(editar)}
+              sug={sug}
+              escolhidos={form.quem.toUpperCase().split(/[\s,;/]+/).filter(Boolean)}
+              onAlternar={alternarQuem}
+            />
             <label className="block text-xs text-gray-500">
               Nota (opcional)
               <input className={inp} value={form.nota} onChange={(e) => setForm({ ...form, nota: e.target.value })} />
