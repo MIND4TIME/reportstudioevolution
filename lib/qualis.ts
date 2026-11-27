@@ -109,7 +109,10 @@ const media = (a: number[]) => (a.length ? Math.round((a.reduce((x, y) => x + y,
 export { media as mediaQualis };
 
 /** Aplica as regras da /curadoria/qualis: juntar/renomear, excluir, valores fixos, turmas manuais. */
-export function aplicarRegrasQualis(turmas: TurmaQualis[], regras: RegraQualis[]): { turmas: TurmaFinal[]; excluidas: string[] } {
+export function aplicarRegrasQualis(
+  turmas: TurmaQualis[],
+  regras: RegraQualis[],
+): { turmas: TurmaFinal[]; excluidas: string[]; renomeadas: Record<string, string> } {
   const regraDe = new Map(regras.map((r) => [r.ident, r]));
   const destino = (ident: string) => {
     // segue a cadeia de renomeações (A→B→C), sem ciclos
@@ -151,5 +154,7 @@ export function aplicarRegrasQualis(turmas: TurmaQualis[], regras: RegraQualis[]
   }
   const excluidas = regras.filter((r) => r.excluida && !r.novoIdent).map((r) => r.ident);
   for (const e of excluidas) out.delete(e);
-  return { turmas: [...out.values()].sort((a, b) => a.ident.localeCompare(b.ident)), excluidas };
+  // antigo → destino final: o script da folha renomeia a linha da turma antiga (ou apaga-a, se a nova já tiver linha)
+  const renomeadas = Object.fromEntries(regras.filter((r) => r.novoIdent).map((r) => [r.ident, destino(r.ident)]));
+  return { turmas: [...out.values()].sort((a, b) => a.ident.localeCompare(b.ident)), excluidas, renomeadas };
 }

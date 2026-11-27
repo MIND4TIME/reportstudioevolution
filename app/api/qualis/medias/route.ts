@@ -11,7 +11,7 @@ import { aplicarRegrasQualis, regrasQualis, turmasQualis } from "@/lib/qualis";
 // Auth: header `Authorization: Bearer <RSE_QUALIS_TOKEN>`. Sem a variável definida a rota
 // fica fechada (401 sempre).
 //
-// Resposta: { geradoEm, excluidas: string[], turmas: [{ ident, primeira, submissoes, nps: number[],
+// Resposta: { geradoEm, excluidas: string[], renomeadas: { antigo: novo }, turmas: [{ ident, primeira, submissoes, nps: number[],
 //   formador: number[], porFormador: { "Nome Apelido": number[] }, manual, fixo: {nps, formador} | null,
 //   quem, juntou: string[] }] }
 
