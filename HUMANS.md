@@ -17,6 +17,7 @@
 
 > Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
 
+- **2026-11-27** — QUALIS: sugestão de formador em cada linha, para validar com um clique.
 - **2026-11-27** — QUALIS: sugestões de formador por turma (perguntas, relatório, Resource Guru) para escolher com um clique.
 - **2026-11-27** — Novo separador **Definições → QUALIS** (`/curadoria/qualis`): gere as turmas da folha Cursos Todos — corrigir identificador, excluir, valores fixos, adicionar à mão (tabela `qualis_turmas`).
 - **2026-11-27** — A rota do QUALIS devolve também as notas do Formador separadas por formador, quando a pergunta diz o nome (ex.: CFA EL).
