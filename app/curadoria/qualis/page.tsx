@@ -43,7 +43,16 @@ interface Dados {
   regras: Regra[];
 }
 
-type Filtro = "todas" | "regra" | "excluidas" | "manuais";
+type Filtro = "todas" | "porValidar" | "regra" | "excluidas" | "manuais";
+
+interface SugestoesTodas {
+  sugestoes: Record<string, { relatorio?: { siglas: string[]; fonte: string }; rg?: { sigla: string; nome: string; sessoes: number }[] }>;
+  rgLigado: boolean;
+  rgAviso: string | null;
+}
+
+/** "CFA EL T1 set. 26" → "cfa el t1 set.26" (para casar turmas escritas de formas ligeiramente diferentes). */
+const comparavel = (s: string) => s.trim().replace(/\s+/g, " ").replace(/\.\s+/g, ".").toLowerCase();
 
 interface Sugestao {
   relatorio: { siglas: string[]; fonte: string; texto: string } | null;
@@ -162,6 +171,8 @@ export default function QualisPage() {
   const [aGuardar, setAGuardar] = useState(false);
   const [erroForm, setErroForm] = useState<string | null>(null);
   const [sug, setSug] = useState<Sugestao | "a carregar" | null>(null);
+  const [todas, setTodas] = useState<SugestoesTodas | "a carregar" | null>("a carregar");
+  const [aValidar, setAValidar] = useState<Set<string>>(new Set());
 
   const carregar = useCallback(
     () =>
@@ -183,7 +194,42 @@ export default function QualisPage() {
         setDados(j);
       })
       .catch((e: Error) => setErro(e.message));
+    // Sugestões de "quem deu?" para todas as turmas (relatório + Resource Guru) — pode demorar uns segundos.
+    fetch("/api/curadoria/qualis/sugestoes", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => setTodas(j.error ? null : j))
+      .catch(() => setTodas(null));
   }, []);
+
+  const sugDe = useMemo(() => {
+    const m = new Map<string, SugestoesTodas["sugestoes"][string]>();
+    if (todas && todas !== "a carregar") for (const [k, v] of Object.entries(todas.sugestoes)) m.set(comparavel(k), v);
+    return m;
+  }, [todas]);
+
+  /** A melhor sugestão de "quem deu?" para uma linha: perguntas > relatório > Resource Guru. */
+  const proposta = useCallback(
+    // Confiança medida contra o "quem deu?" já preenchido na folha (27 nov 2026): relatório 81/83 certas,
+    // Resource Guru 8/18 → as do RG ficam "a confirmar" e não entram no "Validar todas".
+    (l: Linha): { siglas: string[]; fonte: string; confianca: "alta" | "baixa" } | null => {
+      const perg = quemAuto(l);
+      if (perg) return { siglas: perg.split(", "), fonte: "perguntas", confianca: "alta" };
+      const s = sugDe.get(comparavel(l.ident));
+      if (s?.relatorio?.siglas.length)
+        return { siglas: s.relatorio.siglas, fonte: s.relatorio.fonte === "override" ? "relatório (à mão)" : "relatório", confianca: "alta" };
+      if (s?.rg?.length) {
+        const topo = s.rg[0].sessoes;
+        const escolhidos = s.rg.filter((x) => x.sessoes >= Math.max(1, topo / 2)).slice(0, 3);
+        return {
+          siglas: [...new Set(escolhidos.map((x) => x.sigla))],
+          fonte: `Resource Guru (${s.rg.map((x) => `${x.sigla} ${x.sessoes}`).join(", ")} sess.) — a confirmar`,
+          confianca: "baixa",
+        };
+      }
+      return null;
+    },
+    [sugDe],
+  );
 
   const linhas = useMemo<Linha[]>(() => {
     if (!dados) return [];
@@ -200,8 +246,10 @@ export default function QualisPage() {
     return out.sort((a, b) => a.ident.localeCompare(b.ident, "pt"));
   }, [dados]);
 
+  const porValidar = (l: Linha) => !l.regra?.quem && !l.regra?.excluida && !l.regra?.novoIdent && !!proposta(l);
   const visiveis = linhas.filter((l) => {
     if (pesquisa && !l.ident.toLowerCase().includes(pesquisa.toLowerCase())) return false;
+    if (filtro === "porValidar") return porValidar(l);
     if (filtro === "regra") return !!l.regra;
     if (filtro === "excluidas") return !!l.regra?.excluida;
     if (filtro === "manuais") return !!l.regra?.manual;
@@ -257,6 +305,46 @@ export default function QualisPage() {
     }
   }
 
+  /** Grava o "quem deu?" de uma turma sem mexer no resto da regra que já tenha. */
+  async function validar(l: Linha, siglas: string[]) {
+    const r = l.regra;
+    setAValidar((s) => new Set(s).add(l.ident));
+    try {
+      const res = await fetch("/api/curadoria/qualis", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ident: l.ident,
+          novoIdent: r?.novoIdent ?? "",
+          excluida: r?.excluida ?? false,
+          manual: r?.manual ?? false,
+          mes: r?.mes ?? "",
+          nps: r?.nps ?? "",
+          formador: r?.formador ?? "",
+          nota: r?.nota ?? "",
+          quem: siglas.join(", "),
+        }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setAValidar((s) => {
+        const n = new Set(s);
+        n.delete(l.ident);
+        return n;
+      });
+    }
+  }
+
+  async function validarTodas() {
+    for (const l of visiveis.filter(porValidar)) {
+      const p = proposta(l);
+      if (p && p.confianca === "alta") await validar(l, p.siglas);
+    }
+    await carregar();
+  }
+
   async function repor(ident: string) {
     setAGuardar(true);
     try {
@@ -269,6 +357,7 @@ export default function QualisPage() {
   }
 
   const contagem = {
+    porValidar: linhas.filter(porValidar).length,
     regra: dados?.regras.length ?? 0,
     excluidas: dados?.regras.filter((r) => r.excluida).length ?? 0,
     manuais: dados?.regras.filter((r) => r.manual).length ?? 0,
@@ -311,6 +400,7 @@ export default function QualisPage() {
             {(
               [
                 ["todas", `Todas (${linhas.length})`],
+                ["porValidar", todas === "a carregar" ? "Por validar (…)" : `Por validar (${contagem.porValidar})`],
                 ["regra", `Com alteração (${contagem.regra})`],
                 ["excluidas", `Excluídas (${contagem.excluidas})`],
                 ["manuais", `Adicionadas à mão (${contagem.manuais})`],
@@ -326,6 +416,11 @@ export default function QualisPage() {
               </button>
             ))}
             <div className="flex-1" />
+            {filtro === "porValidar" && visiveis.some((l) => proposta(l)?.confianca === "alta") && (
+              <button onClick={validarTodas} disabled={aValidar.size > 0} className={btnSec} style={{ borderColor: BRAND.teal, color: BRAND.teal }}>
+                {aValidar.size > 0 ? "A validar…" : `✓ Validar as ${visiveis.filter((l) => proposta(l)?.confianca === "alta").length} sugestões seguras`}
+              </button>
+            )}
             <button
               onClick={() => {
                 setForm({ ...vazio, ident: "" });
@@ -340,6 +435,9 @@ export default function QualisPage() {
           </div>
 
           {erro && <p className="text-sm text-red-500">{erro}</p>}
+          {todas && todas !== "a carregar" && !todas.rgLigado && (
+            <p className="text-xs text-gray-400">Resource Guru não ligado — as sugestões vêm só das perguntas e do relatório.</p>
+          )}
           {!dados && !erro && <p className="text-sm text-gray-400">A carregar…</p>}
 
           {dados && (
@@ -352,6 +450,7 @@ export default function QualisPage() {
                     <th className="py-2 pr-3 text-right">Submissões</th>
                     <th className="py-2 pr-3 text-right">Recomendaria</th>
                     <th className="py-2 pr-3 text-right">Formador</th>
+                    <th className="py-2 pr-3">Quem deu?</th>
                     <th className="py-2 pr-3">Estado</th>
                     <th className="py-2" />
                   </tr>
@@ -381,12 +480,49 @@ export default function QualisPage() {
                             <div className="text-xs text-gray-400 whitespace-nowrap">{porF.map(([n, m]) => `${n.split(" ")[0]} ${fmt(m)}`).join(" · ")}</div>
                           )}
                         </td>
+                        <td className="py-2 pr-3">
+                          {r?.excluida || r?.novoIdent ? (
+                            "—"
+                          ) : r?.quem ? (
+                            <span className="font-semibold whitespace-nowrap" style={{ color: BRAND.teal }} title="Validado">
+                              ✓ {r.quem}
+                            </span>
+                          ) : (() => {
+                              const p = proposta(l);
+                              if (!p) return <span className="text-xs text-gray-400">{todas === "a carregar" ? "…" : "—"}</span>;
+                              return (
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                    <span style={{ color: p.confianca === "baixa" ? "#a3785f" : "#374151" }}>
+                                      {p.siglas.join(", ")}
+                                      {p.confianca === "baixa" ? " ?" : ""}
+                                    </span>
+                                    <button
+                                      onClick={async () => {
+                                        await validar(l, p.siglas);
+                                        await carregar();
+                                      }}
+                                      title={p.confianca === "baixa" ? "Sugestão do Resource Guru — confirma antes" : undefined}
+                                      disabled={aValidar.has(l.ident)}
+                                      className="text-xs font-medium px-2 py-0.5 rounded-md text-white disabled:opacity-40"
+                                      style={{ background: BRAND.teal }}
+                                    >
+                                      {aValidar.has(l.ident) ? "…" : "Validar"}
+                                    </button>
+                                    <button onClick={() => abrirEditar(l)} className="text-xs underline text-gray-400">
+                                      outro
+                                    </button>
+                                  </div>
+                                  <div className="text-xs text-gray-400">sugestão: {p.fonte}</div>
+                                </div>
+                              );
+                            })()}
+                        </td>
                         <td className="py-2 pr-3 space-x-1">
                           {r?.excluida && <Badge cor="vermelho">excluída</Badge>}
                           {r?.novoIdent && <Badge cor="laranja">conta para {r.novoIdent}</Badge>}
                           {r?.manual && <Badge cor="teal">adicionada à mão</Badge>}
                           {f?.fixo && <Badge cor="laranja">valores fixos</Badge>}
-                          {r?.quem && !r.manual && <Badge cor="teal">{r.quem}</Badge>}
                           {!r && <Badge cor="cinza">automática</Badge>}
                         </td>
                         <td className="py-2 text-right">
@@ -399,7 +535,7 @@ export default function QualisPage() {
                   })}
                   {visiveis.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-sm text-gray-400">
+                      <td colSpan={8} className="py-6 text-center text-sm text-gray-400">
                         Nenhuma turma.
                       </td>
                     </tr>
