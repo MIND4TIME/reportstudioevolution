@@ -12,7 +12,8 @@ import { db } from "@/lib/db";
 // Auth: header `Authorization: Bearer <RSE_QUALIS_TOKEN>`. Sem a variável definida a rota
 // fica fechada (401 sempre) — ao contrário do cron, aqui não há modo "dev aberto".
 //
-// Resposta: { geradoEm, turmas: [{ ident, primeira, submissoes, nps: number[], formador: number[] }] }
+// Resposta: { geradoEm, turmas: [{ ident, primeira, submissoes, nps: number[], formador: number[],
+//   porFormador: { "Nome Apelido": number[] } }] } — porFormador só quando as perguntas dizem o nome.
 // Arrays (em vez de médias) para o .gs manter o seu Math.round(x*10)/10 e o resto da lógica.
 
 // Atenção: o db`` do Neon usa as strings "cooked" do template — '\s' viraria 's'. Por isso classes POSIX.
@@ -58,20 +59,37 @@ export async function GET(req: NextRequest) {
                  when question ~* '(reason|razõ|razo|razao|motivo|porque|why|clube|club|newsletter)' then null
                  when question ~* '(recomendar|recommend)' then 'nps'
                  when question ~* '(formador|trainer|[[:<:]]coach[[:>:]])' then 'formador'
-               end as tipo
+               end as tipo,
+               -- Nome do formador quando a pergunta o diz ("O formador Gonçalo Fidalgo reunia…",
+               -- "A formadora Dulce Silva…"): palavras seguidas começadas por maiúscula. Senão null.
+               substring(question from '(?:formadora?|trainer|coach)[[:space:]]+([[:upper:]][^[:space:]]*(?:[[:space:]]+[[:upper:]][^[:space:]]*)*)') as formador_nome
         from resp
+      ),
+      por_formador as (
+        select ident, json_object_agg(formador_nome, notas) as por_formador
+        from (
+          select ident, formador_nome,
+                 array_agg(answer_value::float8 order by submitted_at, sub) as notas
+          from base
+          where tipo = 'formador' and formador_nome is not null and answer_value between 1 and 5
+            and ident is not null and ident <> ''
+          group by ident, formador_nome
+        ) x
+        group by ident
       )
-      select ident,
+      select b.ident,
              min(submitted_at) as primeira,
              count(distinct sub)::int as submissoes,
              coalesce(array_agg(answer_value::float8 order by submitted_at, sub)
                filter (where tipo = 'nps' and answer_value between 1 and 5), '{}') as nps,
              coalesce(array_agg(answer_value::float8 order by submitted_at, sub)
-               filter (where tipo = 'formador' and answer_value between 1 and 5), '{}') as formador
-      from base
-      where ident is not null and ident <> ''
-      group by ident
-      order by ident
+               filter (where tipo = 'formador' and answer_value between 1 and 5), '{}') as formador,
+             coalesce(max(p.por_formador::text)::json, '{}'::json) as "porFormador"
+      from base b
+      left join por_formador p on p.ident = b.ident
+      where b.ident is not null and b.ident <> ''
+      group by b.ident
+      order by b.ident
     `;
     return NextResponse.json({ geradoEm: new Date().toISOString(), turmas: rows });
   } catch (e: unknown) {
