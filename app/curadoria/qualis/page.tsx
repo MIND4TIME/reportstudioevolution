@@ -46,10 +46,21 @@ interface Dados {
 type Filtro = "todas" | "porValidar" | "regra" | "excluidas" | "manuais";
 
 interface SugestoesTodas {
-  sugestoes: Record<string, { relatorio?: { siglas: string[]; fonte: string }; rg?: { sigla: string; nome: string; sessoes: number }[] }>;
+  sugestoes: Record<
+    string,
+    {
+      relatorio?: { siglas: string[]; fonte: string };
+      rg?: { proposta: string[]; confianca: "provavel" | "duvida"; candidatos: { sigla: string; peso: number }[] };
+    }
+  >;
   rgLigado: boolean;
   rgAviso: string | null;
+  apagados: { id: number; bookings: number }[]; // recursos apagados no RG ainda sem sigla
 }
+
+/** Palpites (27 nov 2026) para os recursos apagados no Resource Guru, pelo "quem deu?" das turmas onde
+ *  aparecem na folha. Só sugestão no campo — vale o que o Gonçalo gravar. */
+const PALPITE_APAGADOS: Record<number, string> = { 838642: "MT", 796057: "DM", 855157: "DM", 789475: "MS" };
 
 /** "CFA EL T1 set. 26" → "cfa el t1 set.26" (para casar turmas escritas de formas ligeiramente diferentes). */
 const comparavel = (s: string) => s.trim().replace(/\s+/g, " ").replace(/\.\s+/g, ".").toLowerCase();
@@ -120,7 +131,7 @@ function SugestoesQuem({
     if (sug.rg?.sugestoes?.length)
       fontes.push({
         rotulo: `Resource Guru — bookings${sug.rg.cliente ? ` de ${sug.rg.cliente}` : ""}`,
-        siglas: sug.rg.sugestoes.map((s) => ({ sigla: s.sigla, extra: `${s.sessoes} sess.` })),
+        siglas: sug.rg.sugestoes.map((s) => ({ sigla: s.sigla, extra: `${s.sessoes} pts` })),
       });
   }
   return (
@@ -154,6 +165,52 @@ function SugestoesQuem({
         </p>
       )}
       {sug && sug !== "a carregar" && sug.rg?.aviso && <p className="text-xs text-gray-400">{sug.rg.aviso}</p>}
+    </div>
+  );
+}
+
+/** Recursos apagados no Resource Guru: sem nome na API, mas com bookings antigos. Dar-lhes a sigla
+ *  faz a sugestão deixar de os perder (vale a partir do próximo carregamento da página). */
+function RecursosApagados({ apagados }: { apagados: { id: number; bookings: number }[] }) {
+  const [valores, setValores] = useState<Record<number, string>>({});
+  const [gravados, setGravados] = useState<Record<number, string>>({});
+  async function gravar(id: number) {
+    const sigla = (valores[id] ?? PALPITE_APAGADOS[id] ?? "").trim().toUpperCase();
+    if (!sigla) return;
+    const r = await fetch("/api/curadoria/qualis/recursos", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceId: id, sigla }) });
+    if (r.ok) setGravados((g) => ({ ...g, [id]: sigla }));
+  }
+  return (
+    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 space-y-2">
+      <p className="text-xs text-gray-600">
+        <b>Recursos apagados no Resource Guru</b> — continuam nos bookings antigos, mas sem nome. Diz quem eram para as sugestões não os perderem.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        {apagados.map((a) => (
+          <div key={a.id} className="flex items-center gap-1.5 text-xs">
+            <span className="text-gray-500">
+              #{a.id} <span className="text-gray-400">({a.bookings} bookings)</span>
+            </span>
+            {gravados[a.id] ? (
+              <span className="font-semibold" style={{ color: BRAND.teal }}>
+                ✓ {gravados[a.id]}
+              </span>
+            ) : (
+              <>
+                <input
+                  className="w-14 px-2 py-1 border border-gray-200 rounded-md"
+                  placeholder={PALPITE_APAGADOS[a.id] ? `${PALPITE_APAGADOS[a.id]}?` : "sigla"}
+                  value={valores[a.id] ?? ""}
+                  onChange={(e) => setValores((v) => ({ ...v, [a.id]: e.target.value }))}
+                />
+                <button onClick={() => gravar(a.id)} className="px-2 py-1 rounded-md text-white" style={{ background: BRAND.teal }}>
+                  {valores[a.id] ? "Gravar" : PALPITE_APAGADOS[a.id] ? `É ${PALPITE_APAGADOS[a.id]}` : "Gravar"}
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -211,19 +268,19 @@ export default function QualisPage() {
   const proposta = useCallback(
     // Confiança medida contra o "quem deu?" já preenchido na folha (27 nov 2026): relatório 81/83 certas,
     // Resource Guru 8/18 → as do RG ficam "a confirmar" e não entram no "Validar todas".
-    (l: Linha): { siglas: string[]; fonte: string; confianca: "alta" | "baixa" } | null => {
+    (l: Linha): { siglas: string[]; fonte: string; confianca: "alta" | "baixa"; alternativas?: string[] } | null => {
       const perg = quemAuto(l);
       if (perg) return { siglas: perg.split(", "), fonte: "perguntas", confianca: "alta" };
       const s = sugDe.get(comparavel(l.ident));
       if (s?.relatorio?.siglas.length)
         return { siglas: s.relatorio.siglas, fonte: s.relatorio.fonte === "override" ? "relatório (à mão)" : "relatório", confianca: "alta" };
-      if (s?.rg?.length) {
-        const topo = s.rg[0].sessoes;
-        const escolhidos = s.rg.filter((x) => x.sessoes >= Math.max(1, topo / 2)).slice(0, 3);
+      if (s?.rg?.proposta.length) {
+        const pesos = s.rg.candidatos.map((x) => `${x.sigla} ${Math.round(x.peso)}`).join(" · ");
         return {
-          siglas: [...new Set(escolhidos.map((x) => x.sigla))],
-          fonte: `Resource Guru (${s.rg.map((x) => `${x.sigla} ${x.sessoes}`).join(", ")} sess.) — a confirmar`,
+          siglas: s.rg.proposta,
+          fonte: `Resource Guru — ${s.rg.confianca === "provavel" ? "provável" : "dúvida"} (pontos: ${pesos})`,
           confianca: "baixa",
+          alternativas: s.rg.confianca === "duvida" ? s.rg.candidatos.map((x) => x.sigla).filter((x) => !s.rg!.proposta.includes(x)).slice(0, 2) : [],
         };
       }
       return null;
@@ -438,6 +495,9 @@ export default function QualisPage() {
           {todas && todas !== "a carregar" && !todas.rgLigado && (
             <p className="text-xs text-gray-400">Resource Guru não ligado — as sugestões vêm só das perguntas e do relatório.</p>
           )}
+          {todas && todas !== "a carregar" && todas.apagados?.length > 0 && (
+            <RecursosApagados apagados={todas.apagados} />
+          )}
           {!dados && !erro && <p className="text-sm text-gray-400">A carregar…</p>}
 
           {dados && (
@@ -513,6 +573,24 @@ export default function QualisPage() {
                                       outro
                                     </button>
                                   </div>
+                                  {p.alternativas && p.alternativas.length > 0 && (
+                                    <div className="flex items-center gap-1 text-xs text-gray-400">
+                                      ou
+                                      {p.alternativas.map((a) => (
+                                        <button
+                                          key={a}
+                                          onClick={async () => {
+                                            await validar(l, [a]);
+                                            await carregar();
+                                          }}
+                                          className="px-1.5 py-0.5 rounded border border-gray-200 text-gray-600 hover:border-gray-400"
+                                          title={`Validar ${a}`}
+                                        >
+                                          {a}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                   <div className="text-xs text-gray-400">sugestão: {p.fonte}</div>
                                 </div>
                               );

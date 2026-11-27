@@ -12,7 +12,7 @@ const MARGEM_MS = 5 * 60 * 1000;
 
 import type { RgBooking, RgClient, RgProject, RgResource } from "./rg-sugestao";
 export type { RgBooking, RgClient, RgProject, RgResource } from "./rg-sugestao";
-export { encontrarCliente, sugerirFormadores, type Sugestao } from "./rg-sugestao";
+export { encontrarCliente, sugerirFormadores, sugerirFormadoresTurma, type Sugestao, type TurmaAlvo, type Candidato } from "./rg-sugestao";
 
 export class RgSemLigacao extends Error {}
 

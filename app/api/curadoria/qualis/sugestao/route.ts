@@ -3,7 +3,7 @@ import { db, lerFormadores } from "@/lib/db";
 import { contractDB } from "@/lib/supabase";
 import { mergeFormadorDatas } from "@/lib/curadoria";
 import { paraSigla } from "@/lib/formadores";
-import { RgSemLigacao, encontrarCliente, estadoLigacao, rgBookings, rgClients, rgProjects, rgResources, sugerirFormadores } from "@/lib/resource-guru";
+import { RgSemLigacao, encontrarCliente, estadoLigacao, rgBookings, rgClients, rgProjects, rgResources, sugerirFormadoresTurma } from "@/lib/resource-guru";
 
 // /curadoria/qualis — sugestão de "quem deu?" para uma turma. Só sugere: quem escolhe é o Gonçalo.
 // GET ?ident=SIGLA PROGRAMA TURMA → siglas sugeridas por fonte:
@@ -49,15 +49,22 @@ export async function GET(req: NextRequest) {
           where sigla = ${sigla} and programa = ${programa} and turma = ${turma}`) as { ini: string | Date | null; fim: string | Date | null }[];
         if (!t?.ini) rg = { ligado: true, cliente: null, sugestoes: [], aviso: "Sem respostas com esta turma para saber as datas." };
         else {
-          const [clientes, projetos, recursos] = await Promise.all([rgClients(), rgProjects(), rgResources()]);
+          const [clientes, projetos, recursos, apagados] = await Promise.all([
+            rgClients(),
+            rgProjects(),
+            rgResources(),
+            db()`select resource_id, sigla from rg_recursos_apagados`.then((r) => r as { resource_id: number; sigla: string }[]),
+          ]);
           const cliente = encontrarCliente(sigla, clientes);
           if (!cliente) rg = { ligado: true, cliente: null, sugestoes: [] };
           else {
-            const ini = new Date(new Date(t.ini).getTime() - 120 * DIA);
+            const ini = new Date(new Date(t.ini).getTime() - 150 * DIA);
             const fim = new Date(Math.min(new Date(t.fim ?? t.ini).getTime() + 14 * DIA, ini.getTime() + 364 * DIA));
             const bookings = await rgBookings(iso(ini), iso(fim));
-            const sug = sugerirFormadores(bookings, cliente.id, programa, turma, new Map(projetos.map((x) => [x.id, x.name])), new Map(recursos.map((x) => [x.id, x.name])));
-            rg = { ligado: true, cliente: cliente.name, sugestoes: sug.map((s) => ({ sigla: paraSigla(s.nome, lista).toUpperCase(), nome: s.nome, sessoes: s.sessoes })) };
+            const recMap = new Map<number, string>([...recursos.map((x) => [x.id, x.name] as [number, string]), ...apagados.map((a) => [a.resource_id, a.sigla] as [number, string])]);
+            const r = sugerirFormadoresTurma(bookings, cliente.id, { sigla, programa, turma, ini: t.ini, fim: t.fim ?? t.ini }, new Map(projetos.map((x) => [x.id, x.name])), recMap);
+            // "sessoes" aqui é o peso (bookings pesados por projeto/notas/proximidade), arredondado
+            rg = { ligado: true, cliente: cliente.name, sugestoes: r.candidatos.slice(0, 4).map((c) => ({ sigla: paraSigla(c.nome, lista).toUpperCase(), nome: c.nome, sessoes: Math.round(c.peso) })) };
           }
         }
       }
