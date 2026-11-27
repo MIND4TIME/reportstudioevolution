@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 // QUALIS/medias-cursos-todos.gs (tipoColuna_ + ESCALA). Devolve só números e a chave da turma:
 // nunca emails, nomes nem texto livre.
 //
+// Respeita a /curadoria: respostas corrigidas lá contam para a turma corrigida (ver CTE `resp`).
+//
 // Auth: header `Authorization: Bearer <RSE_QUALIS_TOKEN>`. Sem a variável definida a rota
 // fica fechada (401 sempre) — ao contrário do cron, aqui não há modo "dev aberto".
 //
@@ -30,8 +32,25 @@ export async function GET(req: NextRequest) {
 
   try {
     const rows = await db()`
-      with base as (
-        select btrim(regexp_replace(client_raw, '[[:space:]]+', ' ', 'g')) as ident,
+      with resp as (
+        -- Curada = corrigida na /curadoria (atribuição por resposta ou regra por ?client=), ou sem
+        -- ?client= nenhum. Nesses casos a turma certa é a da curadoria (sigla + programa + turma,
+        -- que já inclui o período, ex. "CMP_GP P365 T4 nov.25"); nos outros, o ?client= original.
+        select r.*,
+               (nullif(btrim(r.client_raw), '') is null
+                or exists (select 1 from rse_atribuicoes a
+                            where a.chave = coalesce(r.submission_id, 'r:' || r.respondent_id))
+                or exists (select 1 from rse_regras_client g where g.client_raw = btrim(r.client_raw))
+               ) as curada
+        from rse_responses r
+        where r.section = 'evaluation'
+      ),
+      base as (
+        select btrim(regexp_replace(
+                 case when curada and sigla is not null and programa is not null and turma is not null
+                      then concat_ws(' ', sigla, programa, turma)
+                      else client_raw end,
+                 '[[:space:]]+', ' ', 'g')) as ident,
                submitted_at,
                coalesce(submission_id, respondent_id, id::text) as sub,
                answer_value,
@@ -40,8 +59,7 @@ export async function GET(req: NextRequest) {
                  when question ~* '(recomendar|recommend)' then 'nps'
                  when question ~* '(formador|trainer|[[:<:]]coach[[:>:]])' then 'formador'
                end as tipo
-        from rse_responses
-        where section = 'evaluation' and client_raw is not null and btrim(client_raw) <> ''
+        from resp
       )
       select ident,
              min(submitted_at) as primeira,
@@ -51,6 +69,7 @@ export async function GET(req: NextRequest) {
              coalesce(array_agg(answer_value::float8 order by submitted_at, sub)
                filter (where tipo = 'formador' and answer_value between 1 and 5), '{}') as formador
       from base
+      where ident is not null and ident <> ''
       group by ident
       order by ident
     `;
