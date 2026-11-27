@@ -17,6 +17,7 @@
 
 > Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
 
+- **2026-11-27** — Nova rota só de leitura `/api/qualis/medias` (com token próprio, fora da password) para o QUALIS buscar as notas de Formador e Recomendaria por turma. Em produção.
 - **2026-11-23** — O pull diário do Tally passa a ser espelho 1:1: uma resposta apagada no Tally sai do ReportStudio no pull seguinte (fica arquivada, recuperável). Retirada a submissão de teste de APGEI_CPCECHO P365 T2.
 - **2026-11-22** — Criada esta ficha HUMANS (estado, plataformas, fluxos, pendentes).
 - **2026-11-01** — Base própria passa do Supabase para o Neon (ADR 0002)
