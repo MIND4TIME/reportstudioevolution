@@ -13,6 +13,7 @@ import { db } from "@/lib/db";
 // Resposta: { geradoEm, turmas: [{ ident, primeira, submissoes, nps: number[], formador: number[] }] }
 // Arrays (em vez de médias) para o .gs manter o seu Math.round(x*10)/10 e o resto da lógica.
 
+// Atenção: o db`` do Neon usa as strings "cooked" do template — '\s' viraria 's'. Por isso classes POSIX.
 export const dynamic = "force-dynamic";
 
 function isAuthorized(req: NextRequest): boolean {
@@ -30,14 +31,14 @@ export async function GET(req: NextRequest) {
   try {
     const rows = await db()`
       with base as (
-        select btrim(regexp_replace(client_raw, '\s+', ' ', 'g')) as ident,
+        select btrim(regexp_replace(client_raw, '[[:space:]]+', ' ', 'g')) as ident,
                submitted_at,
                coalesce(submission_id, respondent_id, id::text) as sub,
                answer_value,
                case
                  when question ~* '(reason|razõ|razo|razao|motivo|porque|why|clube|club|newsletter)' then null
                  when question ~* '(recomendar|recommend)' then 'nps'
-                 when question ~* '(formador|trainer|\mcoach\M)' then 'formador'
+                 when question ~* '(formador|trainer|[[:<:]]coach[[:>:]])' then 'formador'
                end as tipo
         from rse_responses
         where section = 'evaluation' and client_raw is not null and btrim(client_raw) <> ''
