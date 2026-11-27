@@ -1,0 +1,431 @@
+"use client";
+
+// /curadoria/qualis — gestora das turmas da folha "Cursos Todos" (QUALIS).
+// Por turma: corrigir o identificador (as respostas passam a contar para o certo), excluir,
+// fixar valores à mão, ou adicionar uma turma que não vem do Tally. O Apps Script do QUALIS lê
+// o resultado de /api/qualis/medias de hora a hora. Nunca altera as respostas.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { BRAND } from "@/lib/brand";
+import Modal from "@/components/Modal";
+import DefinicoesTabs from "@/components/DefinicoesTabs";
+
+interface Resumo {
+  ident: string;
+  primeira: string | null;
+  submissoes: number;
+  nps: number | null;
+  formador: number | null;
+  porFormador: Record<string, number | null>;
+}
+interface Final extends Resumo {
+  manual: boolean;
+  fixo: { nps: number | null; formador: number | null } | null;
+  quem: string | null;
+  juntou: string[];
+}
+interface Regra {
+  ident: string;
+  novoIdent: string | null;
+  excluida: boolean;
+  manual: boolean;
+  mes: string | null;
+  nps: number | null;
+  formador: number | null;
+  quem: string | null;
+  nota: string | null;
+  updatedAt: string;
+}
+interface Dados {
+  origem: Resumo[];
+  final: Final[];
+  excluidas: string[];
+  regras: Regra[];
+}
+
+type Filtro = "todas" | "regra" | "excluidas" | "manuais";
+
+const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("pt-PT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+const mesDe = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-PT", { month: "short", year: "numeric", timeZone: "Europe/Lisbon" }) : "—");
+
+function Badge({ cor, children }: { cor: "teal" | "laranja" | "vermelho" | "cinza"; children: React.ReactNode }) {
+  const c = {
+    teal: { bg: "#e6f4f1", fg: BRAND.teal },
+    laranja: { bg: "#fdf0e0", fg: "#a3785f" },
+    vermelho: { bg: "#fdeaea", fg: "#b54747" },
+    cinza: { bg: "#f3f4f6", fg: "#6b7280" },
+  }[cor];
+  return (
+    <span className="text-xs font-medium px-2 py-0.5 rounded-full whitespace-nowrap" style={{ background: c.bg, color: c.fg }}>
+      {children}
+    </span>
+  );
+}
+
+interface Linha {
+  ident: string;
+  submissoes: number;
+  nps: number | null;
+  formador: number | null;
+  porFormador: Record<string, number | null>;
+  primeira: string | null;
+  regra: Regra | null;
+  final: Final | null;
+}
+
+const vazio = { novoIdent: "", excluida: false, nps: "", formador: "", nota: "", mes: "", quem: "" };
+
+export default function QualisPage() {
+  const [dados, setDados] = useState<Dados | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [pesquisa, setPesquisa] = useState("");
+  const [filtro, setFiltro] = useState<Filtro>("todas");
+  const [editar, setEditar] = useState<Linha | null>(null);
+  const [adicionar, setAdicionar] = useState(false);
+  const [form, setForm] = useState({ ...vazio, ident: "" });
+  const [aGuardar, setAGuardar] = useState(false);
+  const [erroForm, setErroForm] = useState<string | null>(null);
+
+  const carregar = useCallback(
+    () =>
+      fetch("/api/curadoria/qualis", { cache: "no-store" })
+        .then(async (r) => {
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+          setDados(j);
+          setErro(null);
+        })
+        .catch((e: Error) => setErro(e.message)),
+    [],
+  );
+  useEffect(() => {
+    fetch("/api/curadoria/qualis", { cache: "no-store" })
+      .then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        setDados(j);
+      })
+      .catch((e: Error) => setErro(e.message));
+  }, []);
+
+  const linhas = useMemo<Linha[]>(() => {
+    if (!dados) return [];
+    const regraDe = new Map(dados.regras.map((r) => [r.ident, r]));
+    const finalDe = new Map(dados.final.map((f) => [f.ident, f]));
+    const out: Linha[] = dados.origem.map((o) => ({ ...o, regra: regraDe.get(o.ident) ?? null, final: finalDe.get(o.ident) ?? null }));
+    const jaTem = new Set(out.map((l) => l.ident));
+    // turmas que só existem por regra (manuais, ou destinos de uma renomeação sem respostas próprias)
+    for (const f of dados.final)
+      if (!jaTem.has(f.ident)) out.push({ ...f, regra: regraDe.get(f.ident) ?? null, final: f });
+    for (const r of dados.regras)
+      if (!jaTem.has(r.ident) && !finalDe.has(r.ident))
+        out.push({ ident: r.ident, submissoes: 0, nps: null, formador: null, porFormador: {}, primeira: null, regra: r, final: null });
+    return out.sort((a, b) => a.ident.localeCompare(b.ident, "pt"));
+  }, [dados]);
+
+  const visiveis = linhas.filter((l) => {
+    if (pesquisa && !l.ident.toLowerCase().includes(pesquisa.toLowerCase())) return false;
+    if (filtro === "regra") return !!l.regra;
+    if (filtro === "excluidas") return !!l.regra?.excluida;
+    if (filtro === "manuais") return !!l.regra?.manual;
+    return true;
+  });
+
+  function abrirEditar(l: Linha) {
+    const r = l.regra;
+    setForm({
+      ident: l.ident,
+      novoIdent: r?.novoIdent ?? "",
+      excluida: r?.excluida ?? false,
+      nps: r?.nps != null ? String(r.nps).replace(".", ",") : "",
+      formador: r?.formador != null ? String(r.formador).replace(".", ",") : "",
+      nota: r?.nota ?? "",
+      mes: r?.mes ? `${r.mes.slice(0, 4)}-${r.mes.slice(4)}` : "",
+      quem: r?.quem ?? "",
+    });
+    setErroForm(null);
+    setEditar(l);
+  }
+
+  async function gravar(manual: boolean) {
+    setAGuardar(true);
+    setErroForm(null);
+    try {
+      const r = await fetch("/api/curadoria/qualis", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...form, manual }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setEditar(null);
+      setAdicionar(false);
+      await carregar();
+    } catch (e) {
+      setErroForm((e as Error).message);
+    } finally {
+      setAGuardar(false);
+    }
+  }
+
+  async function repor(ident: string) {
+    setAGuardar(true);
+    try {
+      await fetch("/api/curadoria/qualis", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ ident }) });
+      setEditar(null);
+      await carregar();
+    } finally {
+      setAGuardar(false);
+    }
+  }
+
+  const contagem = {
+    regra: dados?.regras.length ?? 0,
+    excluidas: dados?.regras.filter((r) => r.excluida).length ?? 0,
+    manuais: dados?.regras.filter((r) => r.manual).length ?? 0,
+  };
+
+  const inp = "w-full px-3 py-2 text-sm border border-gray-200 rounded-lg";
+  const btnPrim = "px-4 py-2 rounded-lg text-white text-sm font-medium disabled:opacity-40";
+  const btnSec = "px-4 py-2 rounded-lg text-sm font-medium border border-gray-200 text-gray-600";
+
+  const camposValores = (calc?: { nps: number | null; formador: number | null }) => (
+    <div className="grid grid-cols-2 gap-3">
+      <label className="text-xs text-gray-500">
+        Recomendaria (0–5)
+        <input className={inp} inputMode="decimal" value={form.nps} placeholder={calc ? `calculado: ${fmt(calc.nps)}` : "ex.: 4,6"} onChange={(e) => setForm({ ...form, nps: e.target.value })} />
+      </label>
+      <label className="text-xs text-gray-500">
+        Formador (0–5)
+        <input className={inp} inputMode="decimal" value={form.formador} placeholder={calc ? `calculado: ${fmt(calc.formador)}` : "ex.: 4,8"} onChange={(e) => setForm({ ...form, formador: e.target.value })} />
+      </label>
+    </div>
+  );
+
+  return (
+    <main className="min-h-screen bg-gray-50 p-8">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <header>
+          <h1 className="text-2xl font-bold" style={{ color: BRAND.teal }}>QUALIS</h1>
+          <p className="text-sm text-gray-500">
+            Turmas que vão para a folha <b>Cursos Todos</b>: corrigir o identificador, excluir, fixar valores ou adicionar à mão. O script da folha
+            lê isto de hora a hora. As respostas nunca são alteradas.
+          </p>
+        </header>
+        <div className="flex gap-2 flex-wrap">
+          <DefinicoesTabs ativo="qualis" />
+        </div>
+
+        <section className="bg-white rounded-2xl border border-gray-100 p-5 space-y-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <input value={pesquisa} onChange={(e) => setPesquisa(e.target.value)} placeholder="Procurar turma…" className="px-3 py-2 text-sm border border-gray-200 rounded-lg w-64" />
+            {(
+              [
+                ["todas", `Todas (${linhas.length})`],
+                ["regra", `Com alteração (${contagem.regra})`],
+                ["excluidas", `Excluídas (${contagem.excluidas})`],
+                ["manuais", `Adicionadas à mão (${contagem.manuais})`],
+              ] as [Filtro, string][]
+            ).map(([f, nome]) => (
+              <button
+                key={f}
+                onClick={() => setFiltro(f)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium border"
+                style={filtro === f ? { background: BRAND.teal, color: "white", borderColor: BRAND.teal } : { borderColor: "#e5e7eb", color: "#4b5563" }}
+              >
+                {nome}
+              </button>
+            ))}
+            <div className="flex-1" />
+            <button
+              onClick={() => {
+                setForm({ ...vazio, ident: "" });
+                setErroForm(null);
+                setAdicionar(true);
+              }}
+              className={btnPrim}
+              style={{ background: BRAND.teal }}
+            >
+              + Adicionar turma
+            </button>
+          </div>
+
+          {erro && <p className="text-sm text-red-500">{erro}</p>}
+          {!dados && !erro && <p className="text-sm text-gray-400">A carregar…</p>}
+
+          {dados && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-gray-400 uppercase tracking-wide">
+                    <th className="py-2 pr-3">Turma</th>
+                    <th className="py-2 pr-3">1.ª resposta</th>
+                    <th className="py-2 pr-3 text-right">Submissões</th>
+                    <th className="py-2 pr-3 text-right">Recomendaria</th>
+                    <th className="py-2 pr-3 text-right">Formador</th>
+                    <th className="py-2 pr-3">Estado</th>
+                    <th className="py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {visiveis.map((l) => {
+                    const r = l.regra;
+                    const f = l.final;
+                    const nps = f?.fixo?.nps ?? f?.nps ?? l.nps;
+                    const formador = f?.fixo?.formador ?? f?.formador ?? l.formador;
+                    const porF = Object.entries(f?.porFormador ?? l.porFormador ?? {});
+                    return (
+                      <tr key={l.ident} className="border-t border-gray-100 align-top" style={r?.excluida || r?.novoIdent ? { color: "#9ca3af" } : undefined}>
+                        <td className="py-2 pr-3 font-mono text-xs">
+                          {l.ident}
+                          {f && f.juntou.length > 0 && <div className="text-gray-400 font-sans">+ respostas de {f.juntou.join(", ")}</div>}
+                          {r?.nota && <div className="text-gray-400 font-sans italic">{r.nota}</div>}
+                        </td>
+                        <td className="py-2 pr-3 text-xs text-gray-500 whitespace-nowrap">{mesDe(f?.primeira ?? l.primeira)}</td>
+                        <td className="py-2 pr-3 text-right">{f?.submissoes ?? l.submissoes}</td>
+                        <td className="py-2 pr-3 text-right" style={f?.fixo?.nps != null ? { color: "#a3785f", fontWeight: 600 } : undefined}>
+                          {r?.excluida || r?.novoIdent ? "—" : fmt(nps)}
+                        </td>
+                        <td className="py-2 pr-3 text-right" style={f?.fixo?.formador != null ? { color: "#a3785f", fontWeight: 600 } : undefined}>
+                          {r?.excluida || r?.novoIdent ? "—" : fmt(formador)}
+                          {!r?.excluida && !r?.novoIdent && f?.fixo?.formador == null && porF.length > 0 && (
+                            <div className="text-xs text-gray-400 whitespace-nowrap">{porF.map(([n, m]) => `${n.split(" ")[0]} ${fmt(m)}`).join(" · ")}</div>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 space-x-1">
+                          {r?.excluida && <Badge cor="vermelho">excluída</Badge>}
+                          {r?.novoIdent && <Badge cor="laranja">conta para {r.novoIdent}</Badge>}
+                          {r?.manual && <Badge cor="teal">adicionada à mão</Badge>}
+                          {f?.fixo && <Badge cor="laranja">valores fixos</Badge>}
+                          {!r && <Badge cor="cinza">automática</Badge>}
+                        </td>
+                        <td className="py-2 text-right">
+                          <button onClick={() => abrirEditar(l)} className="text-xs underline" style={{ color: BRAND.teal }}>
+                            Editar
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {visiveis.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-sm text-gray-400">
+                        Nenhuma turma.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <datalist id="qualis-turmas">
+        {linhas.map((l) => (
+          <option key={l.ident} value={l.ident} />
+        ))}
+      </datalist>
+
+      <Modal
+        open={!!editar}
+        onClose={() => setEditar(null)}
+        title={editar?.ident}
+        size="lg"
+        footer={
+          <>
+            <button disabled={aGuardar} onClick={() => gravar(!!editar?.regra?.manual)} className={btnPrim} style={{ background: BRAND.teal }}>
+              {aGuardar ? "A guardar…" : "Guardar"}
+            </button>
+            {editar?.regra && (
+              <button disabled={aGuardar} onClick={() => repor(editar.ident)} className={btnSec}>
+                {editar.regra.manual ? "Apagar turma" : "Repor (sem alterações)"}
+              </button>
+            )}
+            <button onClick={() => setEditar(null)} className={btnSec}>
+              Cancelar
+            </button>
+          </>
+        }
+      >
+        {editar && (
+          <div className="space-y-4 text-sm">
+            <p className="text-xs text-gray-500">
+              {editar.submissoes} submissões · Recomendaria {fmt(editar.nps)} · Formador {fmt(editar.formador)} (calculado das respostas)
+            </p>
+            <label className="block text-xs text-gray-500">
+              Identificador correto — as respostas desta turma passam a contar para esta (deixa vazio para manter)
+              <input className={`${inp} font-mono`} list="qualis-turmas" value={form.novoIdent} placeholder="ex.: CMP_GP P365 T2 out.25" onChange={(e) => setForm({ ...form, novoIdent: e.target.value })} />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={form.excluida} onChange={(e) => setForm({ ...form, excluida: e.target.checked })} />
+              Excluir do QUALIS (o script apaga as linhas desta turma na folha)
+            </label>
+            <div>
+              <p className="text-xs text-gray-500 mb-1">Valores fixos — substituem a média calculada (vazio = usar a média)</p>
+              {camposValores({ nps: editar.nps, formador: editar.formador })}
+            </div>
+            {editar.regra?.manual && (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-xs text-gray-500">
+                  Mês (OP_ID)
+                  <input type="month" className={inp} value={form.mes} onChange={(e) => setForm({ ...form, mes: e.target.value })} />
+                </label>
+                <label className="text-xs text-gray-500">
+                  Quem deu? (iniciais)
+                  <input className={inp} value={form.quem} placeholder="ex.: GF" onChange={(e) => setForm({ ...form, quem: e.target.value })} />
+                </label>
+              </div>
+            )}
+            <label className="block text-xs text-gray-500">
+              Nota (opcional)
+              <input className={inp} value={form.nota} onChange={(e) => setForm({ ...form, nota: e.target.value })} />
+            </label>
+            {erroForm && <p className="text-xs text-red-500">{erroForm}</p>}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={adicionar}
+        onClose={() => setAdicionar(false)}
+        title="Adicionar turma"
+        size="lg"
+        footer={
+          <>
+            <button disabled={aGuardar || !form.ident.trim() || !form.mes} onClick={() => gravar(true)} className={btnPrim} style={{ background: BRAND.teal }}>
+              {aGuardar ? "A guardar…" : "Adicionar"}
+            </button>
+            <button onClick={() => setAdicionar(false)} className={btnSec}>
+              Cancelar
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4 text-sm">
+          <p className="text-xs text-gray-500">Para uma avaliação que não passou pelo Tally. Aparece na folha com o OP_ID do mês escolhido.</p>
+          <label className="block text-xs text-gray-500">
+            Identificador da turma
+            <input className={`${inp} font-mono`} value={form.ident} placeholder="ex.: CFA EL T3 dez.26" onChange={(e) => setForm({ ...form, ident: e.target.value })} />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs text-gray-500">
+              Mês (OP_ID)
+              <input type="month" className={inp} value={form.mes} onChange={(e) => setForm({ ...form, mes: e.target.value })} />
+            </label>
+            <label className="text-xs text-gray-500">
+              Quem deu? (iniciais)
+              <input className={inp} value={form.quem} placeholder="ex.: GF" onChange={(e) => setForm({ ...form, quem: e.target.value })} />
+            </label>
+          </div>
+          {camposValores()}
+          <label className="block text-xs text-gray-500">
+            Nota (opcional)
+            <input className={inp} value={form.nota} onChange={(e) => setForm({ ...form, nota: e.target.value })} />
+          </label>
+          {erroForm && <p className="text-xs text-red-500">{erroForm}</p>}
+        </div>
+      </Modal>
+    </main>
+  );
+}
