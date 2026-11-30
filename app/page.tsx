@@ -171,9 +171,10 @@ export default function Home() {
   const [erro, setErro] = useState<string | null>(null);
   const [pesquisa, setPesquisa] = useState("");
   const [sigla, setSigla] = useState<string | null>(null);
-  const [programa, setPrograma] = useState<string | null>(null);
-  const [periodos, setPeriodos] = useState<string[]>([]);
-  const [turmasOff, setTurmasOff] = useState<string[]>([]); // turmas desmarcadas à mão
+  const [programasSel, setProgramasSel] = useState<string[]>([]);
+  // Por programa: períodos escolhidos e turmas desmarcadas à mão (dentro desses períodos).
+  const [periodosSel, setPeriodosSel] = useState<Record<string, string[]>>({});
+  const [turmasOff, setTurmasOff] = useState<Record<string, string[]>>({});
   const [confirmar, setConfirmar] = useState<AlvoArquivo | null>(null);
   const [verArquivados, setVerArquivados] = useState(false);
 
@@ -201,47 +202,63 @@ export default function Home() {
       .sort((a, b) => a.sigla.localeCompare(b.sigla, "pt"));
   }, [scope, pesquisa]);
 
-  const programas = useMemo(() => [...new Set((scope ?? []).filter((s) => s.sigla === sigla).map((s) => s.programa))].sort(), [scope, sigla]);
+  const programasDisponiveis = useMemo(() => [...new Set((scope ?? []).filter((s) => s.sigla === sigla).map((s) => s.programa))].sort(), [scope, sigla]);
 
-  const periodosDisponiveis = useMemo(() => {
+  const periodosDe = (p: string) => {
     const m = new Map<string, number>();
-    for (const s of scope ?? []) if (s.sigla === sigla && s.programa === programa) m.set(s.periodo ?? SEM_PERIODO, s.periodoKey);
-    return [...m.entries()].sort((a, b) => a[1] - b[1]).map(([p]) => p);
-  }, [scope, sigla, programa]);
+    for (const s of scope ?? []) if (s.sigla === sigla && s.programa === p) m.set(s.periodo ?? SEM_PERIODO, s.periodoKey);
+    return [...m.entries()].sort((a, b) => a[1] - b[1]).map(([x]) => x);
+  };
+  const turmasDe = (p: string) =>
+    (scope ?? [])
+      .filter((s) => s.sigla === sigla && s.programa === p && (periodosSel[p] ?? []).includes(s.periodo ?? SEM_PERIODO))
+      .sort((a, b) => a.periodoKey - b.periodoKey || a.turma.localeCompare(b.turma));
+  const turmasOnDe = (p: string) => turmasDe(p).filter((t) => !(turmasOff[p] ?? []).includes(t.turma));
+  const prontos = programasSel.filter((p) => turmasOnDe(p).length > 0);
+  const totalTurmas = prontos.reduce((n, p) => n + turmasOnDe(p).length, 0);
+  const todosProgramas = programasDisponiveis.length > 0 && programasSel.length === programasDisponiveis.length;
 
-  const turmas = useMemo(
-    () =>
-      (scope ?? [])
-        .filter((s) => s.sigla === sigla && s.programa === programa && periodos.includes(s.periodo ?? SEM_PERIODO))
-        .sort((a, b) => a.periodoKey - b.periodoKey || a.turma.localeCompare(b.turma)),
-    [scope, sigla, programa, periodos],
-  );
-  const turmasOn = turmas.filter((t) => !turmasOff.includes(t.turma));
+  const semChave = <T,>(o: Record<string, T>, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+  const toggle = (lista: string[], v: string) => (lista.includes(v) ? lista.filter((x) => x !== v) : [...lista, v]);
+
+  function limparTudo() {
+    setProgramasSel([]);
+    setPeriodosSel({});
+    setTurmasOff({});
+  }
 
   function escolherSigla(s: string) {
     setSigla(s);
-    setPrograma(null);
-    setPeriodos([]);
-    setTurmasOff([]);
+    limparTudo();
   }
 
-  function escolherPrograma(p: string) {
-    setPrograma(p);
-    setTurmasOff([]);
-    // Como no antigo: escolhido o programa, os períodos começam todos marcados.
-    const ps = (scope ?? []).filter((s) => s.sigla === sigla && s.programa === p).map((s) => s.periodo ?? SEM_PERIODO);
-    setPeriodos([...new Set(ps)]);
+  function removerPrograma(p: string) {
+    setProgramasSel((ps) => ps.filter((x) => x !== p));
+    setPeriodosSel((o) => semChave(o, p));
+    setTurmasOff((o) => semChave(o, p));
   }
 
-  const toggle = (lista: string[], v: string) => (lista.includes(v) ? lista.filter((x) => x !== v) : [...lista, v]);
+  // Nada pré-selecionado: ao escolher um programa, os períodos e as turmas começam vazios.
+  const togglePrograma = (p: string) => (programasSel.includes(p) ? removerPrograma(p) : setProgramasSel((ps) => [...ps, p]));
+  const selecionarTodosProgramas = () => (todosProgramas ? limparTudo() : setProgramasSel(programasDisponiveis));
 
-  function verRelatorio() {
-    if (!sigla || !programa || turmasOn.length === 0) return;
-    const params = new URLSearchParams({ sigla, programa });
-    const todasDoPrograma = (scope ?? []).filter((s) => s.sigla === sigla && s.programa === programa).length;
+  const setPeriodosDe = (p: string, lista: string[]) => setPeriodosSel((o) => ({ ...o, [p]: lista }));
+  const setTurmasOffDe = (p: string, lista: string[]) => setTurmasOff((o) => ({ ...o, [p]: lista }));
+
+  function urlRelatorio(p: string): string {
+    const params = new URLSearchParams({ sigla: sigla!, programa: p });
+    const todasDoPrograma = (scope ?? []).filter((s) => s.sigla === sigla && s.programa === p).length;
+    const on = turmasOnDe(p);
     // Todas as turmas do programa = sem filtro na URL (mesmo scope das edições gravadas "de tudo").
-    if (turmasOn.length !== todasDoPrograma) turmasOn.forEach((t) => params.append("turma", t.turma));
-    router.push(`/relatorio?${params.toString()}`);
+    if (on.length !== todasDoPrograma) on.forEach((t) => params.append("turma", t.turma));
+    return `/relatorio?${params.toString()}`;
+  }
+
+  // Um relatório por programa: com vários, cada um abre no seu separador.
+  function verRelatorios() {
+    if (!sigla || prontos.length === 0) return;
+    if (prontos.length === 1) return router.push(urlRelatorio(prontos[0]));
+    prontos.forEach((p) => window.open(urlRelatorio(p), "_blank"));
   }
 
   async function arquivar(alvo: AlvoArquivo) {
@@ -249,11 +266,10 @@ export default function Home() {
     if (!r.ok) return setErro("Erro ao arquivar.");
     if (!alvo.programa && !alvo.periodo && alvo.cliente === sigla) {
       setSigla(null);
-      setPrograma(null);
-      setPeriodos([]);
+      limparTudo();
     }
-    if (alvo.programa && alvo.programa === programa) setPrograma(null);
-    if (alvo.periodo) setPeriodos((ps) => ps.filter((p) => p !== alvo.periodo));
+    if (alvo.programa) removerPrograma(alvo.programa);
+    if (alvo.periodo) setPeriodosSel((o) => Object.fromEntries(Object.entries(o).map(([p, ps]) => [p, ps.filter((x) => x !== alvo.periodo)])));
     carregar();
   }
 
@@ -269,9 +285,9 @@ export default function Home() {
 
   const clienteSel = clientes.find((c) => c.sigla === sigla);
   const nTurmasPrograma = (p: string) => (scope ?? []).filter((s) => s.sigla === sigla && s.programa === p).length;
-  const nTurmasPeriodo = (p: string) => (scope ?? []).filter((s) => s.sigla === sigla && s.programa === programa && (s.periodo ?? SEM_PERIODO) === p).length;
-  const passoAtual = !sigla ? 1 : !programa ? 2 : 3;
-  const pronto = Boolean(sigla && programa && turmasOn.length > 0);
+  const nTurmasPeriodo = (p: string, per: string) => (scope ?? []).filter((s) => s.sigla === sigla && s.programa === p && (s.periodo ?? SEM_PERIODO) === per).length;
+  const passoAtual = !sigla ? 1 : programasSel.length === 0 ? 2 : 3;
+  const pronto = prontos.length > 0;
 
   return (
     <main className="min-h-screen bg-gradient-to-b from-gray-50 to-white px-4 pt-8 pb-28">
@@ -346,7 +362,7 @@ export default function Home() {
               </section>
             )}
 
-            <div className="grid gap-4 md:grid-cols-3 items-start">
+            <div className="grid gap-4 md:grid-cols-2 items-start">
               <Passo n={1} titulo="Cliente" contagem={clientes.length} ativo={passoAtual === 1} feito={Boolean(sigla)}>
                 <div className="sticky -top-2 z-10 bg-white px-1 pt-1 pb-2 -mt-1">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 absolute left-4 top-[22px] -translate-y-1/2 text-gray-400" aria-hidden>
@@ -375,16 +391,31 @@ export default function Home() {
                 {clientes.length === 0 && <Vazio>Nenhum cliente.</Vazio>}
               </Passo>
 
-              <Passo n={2} titulo="Programa" contagem={sigla ? programas.length : undefined} ativo={passoAtual === 2} feito={Boolean(programa)}>
+              <Passo
+                n={2}
+                titulo="Programa"
+                contagem={sigla ? programasDisponiveis.length : undefined}
+                ativo={passoAtual === 2}
+                feito={programasSel.length > 0}
+                acao={
+                  sigla &&
+                  programasDisponiveis.length > 0 && (
+                    <button onClick={selecionarTodosProgramas} className="text-xs font-medium px-2.5 py-1 rounded-full transition hover:bg-gray-50" style={{ color: BRAND.teal }}>
+                      {todosProgramas ? "Limpar seleção" : "Selecionar todos"}
+                    </button>
+                  )
+                }
+              >
                 {!sigla && <Vazio>Escolhe um cliente.</Vazio>}
                 {sigla &&
-                  programas.map((p) => {
+                  programasDisponiveis.map((p) => {
                     const n = nTurmasPrograma(p);
                     return (
                       <Linha
                         key={p}
-                        ativo={programa === p}
-                        onClick={() => escolherPrograma(p)}
+                        checkbox
+                        ativo={programasSel.includes(p)}
+                        onClick={() => togglePrograma(p)}
                         onArquivar={() => setConfirmar({ cliente: sigla, programa: p })}
                         detalhe={`${n} turma${n === 1 ? "" : "s"}`}
                       >
@@ -393,69 +424,101 @@ export default function Home() {
                     );
                   })}
               </Passo>
-
-              <Passo
-                n={3}
-                titulo="Período"
-                ativo={passoAtual === 3}
-                feito={periodos.length > 0}
-                acao={
-                  programa && (
-                    <button onClick={() => setPeriodos(periodosDisponiveis)} className="text-xs font-medium px-2.5 py-1 rounded-full transition hover:bg-gray-50" style={{ color: BRAND.teal }}>
-                      Selecionar todos
-                    </button>
-                  )
-                }
-              >
-                {!programa && <Vazio>Escolhe um programa.</Vazio>}
-                {programa &&
-                  periodosDisponiveis.map((p) => {
-                    const n = nTurmasPeriodo(p);
-                    return (
-                      <Linha
-                        key={p}
-                        checkbox
-                        ativo={periodos.includes(p)}
-                        onClick={() => setPeriodos((ps) => toggle(ps, p))}
-                        onArquivar={p === SEM_PERIODO ? undefined : () => setConfirmar({ cliente: sigla!, periodo: p })}
-                        detalhe={`${n} turma${n === 1 ? "" : "s"}`}
-                      >
-                        <div className={`text-sm ${p === SEM_PERIODO ? "text-gray-400 italic" : "text-gray-800"}`}>{p}</div>
-                      </Linha>
-                    );
-                  })}
-              </Passo>
             </div>
 
-            {programa && turmas.length > 0 && (
-              <section className="bg-white rounded-2xl border border-gray-200 p-5">
-                <div className="flex items-center justify-between gap-3 mb-3">
-                  <h2 className="text-sm font-semibold text-gray-800">
-                    Turmas <span className="text-gray-400 font-normal tabular-nums">{turmasOn.length} de {turmas.length}</span>
-                  </h2>
-                  <span className="text-xs text-gray-400">Clica para incluir ou excluir</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {turmas.map((t) => {
-                    const on = !turmasOff.includes(t.turma);
-                    return (
-                      <button
-                        key={t.turma}
-                        onClick={() => setTurmasOff((o) => toggle(o, t.turma))}
-                        className="inline-flex items-center gap-1.5 pl-2.5 pr-3 py-1.5 rounded-full border text-sm transition"
-                        style={on ? { background: `${BRAND.teal}12`, borderColor: `${BRAND.teal}66`, color: BRAND.teal } : { background: "white", borderColor: "#e5e7eb", color: "#9ca3af" }}
-                      >
-                        <span className="w-4 h-4 rounded-full grid place-items-center" style={on ? { background: BRAND.teal, color: "white" } : { border: "1.5px solid #d1d5db" }}>
-                          {on && <IconeVisto className="w-2.5 h-2.5" />}
-                        </span>
-                        <span className={on ? "font-medium" : "line-through decoration-gray-300"}>{t.turma}</span>
-                        {t.periodo && !t.turma.replace(/\s/g, "").includes(t.periodo.replace(/\s/g, "")) &&<span className="text-xs opacity-70">· {t.periodo}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
+            {programasSel.map((p) => {
+              const periodos = periodosSel[p] ?? [];
+              const disponiveis = periodosDe(p);
+              const turmas = turmasDe(p);
+              const on = turmasOnDe(p);
+              const off = turmasOff[p] ?? [];
+              const todosPeriodos = disponiveis.length > 0 && periodos.length === disponiveis.length;
+              const todasTurmas = turmas.length > 0 && on.length === turmas.length;
+              return (
+                <section key={p} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-base font-semibold" style={{ color: BRAND.charcoal }}>
+                      {p} <span className="text-gray-400 font-normal text-sm tabular-nums">{on.length} turma{on.length === 1 ? "" : "s"} selecionada{on.length === 1 ? "" : "s"}</span>
+                    </h2>
+                    <button
+                      onClick={() => router.push(urlRelatorio(p))}
+                      disabled={on.length === 0}
+                      className="text-sm font-medium px-4 py-1.5 rounded-full text-white transition hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed"
+                      style={{ background: BRAND.teal }}
+                    >
+                      Ver relatório
+                    </button>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-3 items-start">
+                    <Passo
+                      n={3}
+                      titulo="Período"
+                      ativo={periodos.length === 0}
+                      feito={periodos.length > 0}
+                      acao={
+                        <button onClick={() => setPeriodosDe(p, todosPeriodos ? [] : disponiveis)} className="text-xs font-medium px-2.5 py-1 rounded-full transition hover:bg-gray-50" style={{ color: BRAND.teal }}>
+                          {todosPeriodos ? "Limpar seleção" : "Selecionar todos"}
+                        </button>
+                      }
+                    >
+                      {disponiveis.map((per) => {
+                        const n = nTurmasPeriodo(p, per);
+                        return (
+                          <Linha
+                            key={per}
+                            checkbox
+                            ativo={periodos.includes(per)}
+                            onClick={() => setPeriodosDe(p, toggle(periodos, per))}
+                            onArquivar={per === SEM_PERIODO ? undefined : () => setConfirmar({ cliente: sigla!, periodo: per })}
+                            detalhe={`${n} turma${n === 1 ? "" : "s"}`}
+                          >
+                            <div className={`text-sm ${per === SEM_PERIODO ? "text-gray-400 italic" : "text-gray-800"}`}>{per}</div>
+                          </Linha>
+                        );
+                      })}
+                    </Passo>
+
+                    <div className="md:col-span-2 rounded-2xl border border-gray-200 p-4">
+                      <div className="flex items-center justify-between gap-3 mb-3">
+                        <h3 className="text-sm font-semibold text-gray-800">
+                          Turmas <span className="text-gray-400 font-normal tabular-nums">{on.length} de {turmas.length}</span>
+                        </h3>
+                        {turmas.length > 0 && (
+                          <button
+                            onClick={() => setTurmasOffDe(p, todasTurmas ? turmas.map((t) => t.turma) : [])}
+                            className="text-xs font-medium px-2.5 py-1 rounded-full transition hover:bg-gray-50"
+                            style={{ color: BRAND.teal }}
+                          >
+                            {todasTurmas ? "Limpar seleção" : "Selecionar todos"}
+                          </button>
+                        )}
+                      </div>
+                      {turmas.length === 0 && <Vazio>Escolhe pelo menos um período.</Vazio>}
+                      <div className="flex flex-wrap gap-2">
+                        {turmas.map((t) => {
+                          const ligada = !off.includes(t.turma);
+                          return (
+                            <button
+                              key={t.turma}
+                              onClick={() => setTurmasOffDe(p, toggle(off, t.turma))}
+                              className="inline-flex items-center gap-1.5 pl-2.5 pr-3 py-1.5 rounded-full border text-sm transition"
+                              style={ligada ? { background: `${BRAND.teal}12`, borderColor: `${BRAND.teal}66`, color: BRAND.teal } : { background: "white", borderColor: "#e5e7eb", color: "#9ca3af" }}
+                            >
+                              <span className="w-4 h-4 rounded-full grid place-items-center" style={ligada ? { background: BRAND.teal, color: "white" } : { border: "1.5px solid #d1d5db" }}>
+                                {ligada && <IconeVisto className="w-2.5 h-2.5" />}
+                              </span>
+                              <span className={ligada ? "font-medium" : "line-through decoration-gray-300"}>{t.turma}</span>
+                              {t.periodo && !t.turma.replace(/\s/g, "").includes(t.periodo.replace(/\s/g, "")) && <span className="text-xs opacity-70">· {t.periodo}</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              );
+            })}
           </>
         )}
       </div>
@@ -467,13 +530,15 @@ export default function Home() {
               {sigla ? (
                 <>
                   <span className="font-semibold text-gray-800">{clienteSel?.sigla ?? sigla}</span>
-                  {programa && (
+                  {programasSel.length > 0 && (
                     <>
                       <span className="text-gray-300">/</span>
-                      <span className="font-medium text-gray-700">{programa}</span>
+                      <span className="font-medium text-gray-700">
+                        {programasSel.length} programa{programasSel.length === 1 ? "" : "s"}
+                      </span>
                       <span className="text-gray-300">/</span>
                       <span className="text-gray-500 tabular-nums">
-                        {turmasOn.length} turma{turmasOn.length === 1 ? "" : "s"}
+                        {totalTurmas} turma{totalTurmas === 1 ? "" : "s"}
                       </span>
                     </>
                   )}
@@ -483,12 +548,12 @@ export default function Home() {
               )}
             </div>
             <button
-              onClick={verRelatorio}
+              onClick={verRelatorios}
               disabled={!pronto}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-sm font-semibold transition hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
               style={{ background: BRAND.teal, boxShadow: pronto ? `0 6px 16px -6px ${BRAND.teal}` : undefined }}
             >
-              Ver relatório
+              {prontos.length > 1 ? `Ver ${prontos.length} relatórios` : "Ver relatório"}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden>
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
