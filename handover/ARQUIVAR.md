@@ -32,7 +32,7 @@ Os dumps vão para o Drive partilhado da M4T, não para o teu disco pessoal.
   `data.json` todos os dias e os relatórios são servidos por https://mind4time.github.io/ReportStudio/.
   Passá-lo a privado desliga os relatórios. Nota: o `data.json` tem dados de clientes e está
   acessível a quem tenha o URL. Só fica resolvido quando o ReportStudioEvolution substituir o circuito antigo.
-- Por fazer: dumps e apagar as BDs (KANBAN_BOARD, checklists, kanban-op), sempre com confirmação.
+- Dumps feitos (ver abaixo). KANBAN_BOARD apagado. Por apagar, sempre com confirmação: checklists, kanban-op.
 
 ## BDs e pastas — estado a 30 nov 2026 (fim do dia)
 
@@ -44,7 +44,7 @@ Verificação: `pg_restore --list` e contagem de linhas por tabela no dump = `co
 
 | Item | Uso (hosts nos `.env*` locais + atividade) | Dump | Apagado? |
 |---|---|---|---|
-| Neon `KANBAN_BOARD` (`broad-wildflower-56134439`) | Nenhum `.env` aponta para ele. **BD vazia (0 tabelas)**, compute nunca ativo desde 30 jul. | ✅ 872 B, 0 tabelas (vazia, confere) | ⏳ à espera do teu OK |
+| Neon `KANBAN_BOARD` (`broad-wildflower-56134439`) | Nenhum `.env` aponta para ele. **BD vazia (0 tabelas)**, compute nunca ativo desde 30 jul. | ✅ 872 B, 0 tabelas (vazia, confere) | ✅ **Apagado a 30 nov 2026** com o teu OK (recuperável no Neon até 7 dez) |
 | Neon `checklists` (`mute-frost-73821490`, org gerida pela Vercel) | **Em uso:** o projeto Vercel `checklists-gf` (`api/state.js`) lê e escreve lá; última escrita 6 nov, última leitura 23 nov. A branch tem bloqueio "vercel production branch": apaga-se removendo a store/integração na Vercel, não pelo Neon. Apagar desliga a versão pública da checklist (o artefacto claude.ai não depende dela). | ✅ 38 KB, 11 tabelas (`checklist_state` 1, `checklist_backups` 16 + `neon_auth` vazio) | ⏳ decisão tua (desligar `checklists-gf`?) |
 | Pasta `checklist-semanal` | — | ✅ `pasta-checklist-semanal.zip` (sem node_modules; testado). Inclui `CHAVE-checklists.txt`. | Pasta mantém-se |
 | Neon `kanban-op` (`aged-heart-20942391`) | **Em produção:** é o `DATABASE_URL` do kanban-op (Vercel); última entrada na inbox hoje 16:17. | ✅ 209 KB, 20 tabelas (inbox 754, tasks 253, envios 178…) — **snapshot de 30 nov; refazer no dia de apagar** | ❌ Não. Só depois de o Quadro pessoal correr no Neon pessoal (ver `PESSOAL.md`, ainda por criar) |
