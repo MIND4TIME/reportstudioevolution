@@ -50,7 +50,13 @@ sucessor tem de ser reinstalado; neste desliga-se com
 Todos os repos locais acima **não têm remote** (só vivem neste disco) e quase todos têm
 alterações por commitar. O zip/cópia leva o `.git`, por isso o histórico vai junto.
 
-### Plano de empacotamento (proposta — à espera do teu OK)
+### Plano de empacotamento — aprovado e feito a 30 nov 2026
+
+**Copiado** para o Drive M4T `1. MIND4TIME SERVER 2025/m4t IT/handover GF/`: 5 943 ficheiros,
+3,7 GB. Verificado depois da cópia: zero `.env`/`settings.local.json`, zero `node_modules`,
+`.next`, `.pglite`, worktrees, `radar-relacoes/artefacto`, `linkedin-caminhos` ou gravações.
+O Google Drive for desktop sobe-a em segundo plano. Se mudares alguma pasta, volta a correr o
+script com `--apply`: só copia o que mudou e não apaga nada no destino.
 
 Script: [`empacotar-m4t.sh`](empacotar-m4t.sh). Por omissão **só simula**.
 
@@ -118,7 +124,7 @@ dele na primeira corrida.
 
 ## 5. O que falta
 
-1. **O teu OK ao plano de empacotamento** (destino Drive M4T ou zip; exclusões acima).
+1. Confirmar no Drive (web) que a pasta `handover GF` acabou de subir e dar acesso ao sucessor.
 2. **OK para push** dos commits por enviar em `MIND4TIME/fernanda` (2) e `fernanda-ip` (3).
 3. **radar-relacoes e linkedin-\***: estão classificados M4T, mas o `radar-relacoes` diz
    "projeto pessoal" e lê o teu Gmail. Confirmar: entregar só o código (proposta) ou ficar contigo.
