@@ -8,7 +8,7 @@ import { contractDB } from "@/lib/supabase";
 const SELECT_COLS =
   "respondent_id, submission_id, submitted_at, sigla, programa, turma, client_raw, section, lang, question, answer_value, answer_text";
 
-function mapRow(row: any) {
+function mapRow(row: Record<string, unknown>) {
   return {
     respondentId: row.respondent_id,
     submissionId: row.submission_id,

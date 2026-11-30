@@ -46,6 +46,7 @@ export interface QuestionAverage {
   question: string;
   media: number; // 1 decimal
   n: number;
+  oculta?: boolean; // escondida nas Definições do programa (fora dos gráficos por defeito)
 }
 
 /** Média aritmética por pergunta, 1 decimal — mesma fórmula do m4t-op (output-inventory §3). */
@@ -136,6 +137,7 @@ export function collectTextAnswers(rows: RespostaRow[]): { question: string; ans
     const text = r.answerText?.trim();
     if (!text || r.answerValue !== null) continue;
     if (NOME_QUESTION_RE.test(r.question)) continue; // nome já aparece na tabela de participantes
+    if (/^\s*submission id\s*$/i.test(r.question)) continue; // metadado do Tally, não é resposta
     if (!byQuestion.has(r.question)) {
       byQuestion.set(r.question, []);
       order.push(r.question);

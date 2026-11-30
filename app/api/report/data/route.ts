@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { contractDB } from "@/lib/supabase";
-import { db } from "@/lib/db";
+import { db, lerFormadores } from "@/lib/db";
 import {
   computeAverages,
   countSubmissions,
@@ -11,6 +11,16 @@ import {
   type RespostaRow,
 } from "@/lib/report";
 import { mergeFormadorDatas, turmaKey } from "@/lib/curadoria";
+import { lerConfigAvaliacao } from "@/lib/avaliacao-config";
+import {
+  buildLabelMap,
+  curadoriaKey,
+  ordenarPorCuradoria,
+  textQuestionKeys,
+  type ProgramConfig,
+  type QuestionLabel,
+  type TextQuestion,
+} from "@/lib/report-curadoria";
 
 // Payload já agregado (médias, não a tabela crua) — decisão do 04: preferir agregação no
 // servidor. sigla+programa obrigatórios; turma opcional (repete várias vezes na query para
@@ -30,7 +40,7 @@ export async function GET(req: NextRequest) {
   try {
     const filtroTurma = turmas.length > 0;
     const raw = (await db()`
-      select submission_id, respondent_id, turma, section, question, answer_value, answer_text
+      select submission_id, respondent_id, turma, section, question, answer_value, answer_text, tally_form_id
       from rse_responses
       where sigla = ${sigla} and programa = ${programa}
         and (${!filtroTurma} or turma = any(${turmas}))
@@ -49,20 +59,73 @@ export async function GET(req: NextRequest) {
       answerText: r.answer_text as string | null,
     }));
 
+    // Perguntas deste relatório agrupadas por secção e formulário — para o botão "Perguntas" do
+    // relatório (escolher o que aparece). A migração e as Sheets juntam-se como "Histórico".
+    const nomesForms = new Map(
+      ((await db()`select tally_form_id, name from rse_forms`) as { tally_form_id: string; name: string }[]).map((f) => [f.tally_form_id, f.name]),
+    );
+    const formularios = new Map<string, { sec: "assessment" | "evaluation"; form: string; perguntas: Map<string, boolean> }>();
+    for (const r of raw) {
+      const sec = isSection(r.section as string | null, "evaluation") ? "evaluation" : isSection(r.section as string | null, "assessment") ? "assessment" : null;
+      if (!sec || !r.question) continue;
+      const fid = r.tally_form_id as string;
+      const form = fid === "migrado-05" || fid.startsWith("sheet:") ? "Histórico (antes de set.26)" : (nomesForms.get(fid) ?? fid);
+      const k = `${sec}|${form}`;
+      const g = formularios.get(k) ?? { sec, form, perguntas: new Map<string, boolean>() };
+      g.perguntas.set(r.question as string, (g.perguntas.get(r.question as string) ?? false) || r.answer_value != null);
+      formularios.set(k, g);
+    }
+
     const turmasNoScope = [...new Set(rows.map((r) => r.turma).filter((t): t is string => Boolean(t)))].sort();
+
+    // Definições (report_*, base própria). AVALIAÇÃO = regras gerais (programa null, rse_meta.avaliacao);
+    // ASSESSMENT = regras do programa (report_program_config, programa = X).
+    const [configRows, labelRows, textRows, hiddenRows, configAvaliacao] = await Promise.all([
+      db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
+      db()`select question, label, sort_order from report_question_labels`,
+      db()`select tipo, programa, question from report_text_questions where programa = ${programa} or programa is null`,
+      db()`select programa, question from report_hidden_questions where programa = ${programa} or programa is null`,
+      lerConfigAvaliacao(),
+    ]);
+    // Perguntas numéricas escondidas dos gráficos — vêm marcadas (oculta), a UI tira-as por defeito
+    // e deixa repô-las num relatório concreto, como exceção.
+    const ocultasDe = (geral: boolean) =>
+      new Set((hiddenRows as { programa: string | null; question: string }[]).filter((h) => (h.programa === null) === geral).map((h) => curadoriaKey(h.question)));
+    const ocultasPorSecao = { assessment: ocultasDe(false), evaluation: ocultasDe(true) };
+    const config = (configRows as ProgramConfig[])[0] ?? null;
+    const labels = buildLabelMap(labelRows as QuestionLabel[]);
+    const locked = config?.locked ?? false;
+    const avg = (rs: RespostaRow[], sec: "assessment" | "evaluation") =>
+      ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels).map((a) =>
+        ocultasPorSecao[sec].has(curadoriaKey(a.question)) ? { ...a, oculta: true } : a,
+      );
 
     function buildSection(name: "assessment" | "evaluation") {
       const secRows = rows.filter((r) => isSection(r.section, name));
       const porTurma = [...groupByTurma(secRows)].map(([turma, tRows]) => ({
         turma,
-        averages: computeAverages(tRows),
+        averages: avg(tRows, name),
         responseCount: countSubmissions(tRows),
       }));
+      // Só as perguntas abertas escolhidas: assessment segue o "locked" do programa; avaliação a regra geral.
+      const soEscolhidas = name === "evaluation" ? configAvaliacao.soEscolhidas : locked;
+      const todas = collectTextAnswers(secRows);
+      const curadas = textQuestionKeys(textRows as TextQuestion[], name, programa!);
+      const perguntasAbertas = soEscolhidas ? todas.filter((p) => curadas.has(curadoriaKey(p.question))) : todas;
       return {
-        global: { averages: computeAverages(secRows), responseCount: countSubmissions(secRows) },
-        porTurma: secRows.length > 0 && turmasNoScope.length > 1 ? porTurma : [],
-        perguntasAbertas: collectTextAnswers(secRows),
+        global: { averages: avg(secRows, name), responseCount: countSubmissions(secRows) },
+        // Como no antigo: 1 gráfico por turma sempre; o Global só aparece com >1 turma (decide a UI).
+        porTurma,
+        perguntasAbertas,
+        // Fora da curadoria, com as respostas — o relatório pode acrescentá-las como exceção.
+        perguntasAbertasOcultas: todas.filter((p) => !perguntasAbertas.includes(p)),
       };
+    }
+
+    const rotulos: Record<string, string> = {};
+    for (const q of new Set(rows.map((r) => r.question))) {
+      const l = labels.get(q)?.label;
+      if (l) rotulos[q] = l;
     }
 
     const evaluationRows = rows.filter((r) => isSection(r.section, "evaluation"));
@@ -101,10 +164,23 @@ export async function GET(req: NextRequest) {
       programa,
       turmas: turmasNoScope,
       turmasInfo,
+      formadores: await lerFormadores(),
       responseCountGlobal: countSubmissions(rows),
       assessment: buildSection("assessment"),
       evaluation: buildSection("evaluation"),
       participantesPorTurma,
+      formularios: [...formularios.values()].map((g) => ({
+        sec: g.sec,
+        form: g.form,
+        perguntas: [...g.perguntas.entries()].map(([question, numerica]) => ({ question, numerica })),
+      })),
+      curadoria: {
+        titulo: config?.titulo?.trim() || null,
+        subtitulo: config?.subtitulo?.trim() || null,
+        locked,
+        skipAssessmentCharts: config?.skip_assessment_charts ?? false,
+        rotulos,
+      },
     });
   } catch (e: unknown) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });

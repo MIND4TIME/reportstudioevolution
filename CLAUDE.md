@@ -1,6 +1,7 @@
 # CLAUDE.md
 
 **Começar por [SESSION_INDEX.md](SESSION_INDEX.md)** — mapa denso, estado atual da construção.
+**Credenciais, IDs, componentes, rotas, tabelas → [INVENTARIO.md](INVENTARIO.md)** (ler só a secção precisa; nunca tem valores secretos).
 
 ## Convenções
 Este projeto segue `~/.claude/m4t-starter/M4T_STACK_CONVENTIONS.md` (stack, design, backend, componentes).

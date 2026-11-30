@@ -16,3 +16,20 @@ export const CHART_COLORS = [
 ] as const;
 
 export const chartColor = (i: number) => CHART_COLORS[i % CHART_COLORS.length];
+
+// Paleta do relatório de formação — herdada tal e qual do ReportStudio antigo
+// (m4t-op `public/report/report.html`) para o output ficar igual. Só para o relatório.
+export const REPORT = {
+  teal: "#27828C", // títulos, cabeçalhos de tabela
+  header: "#349CA1", // barra de cabeçalho das páginas
+  headerPptx: "#3EA2AA", // barra de cabeçalho no PPTX
+  barLow: "#EA3323", // média < 3
+  barMid: "#27828C", // 3 ≤ média < 4
+  barHigh: "#4CC9C4", // média ≥ 4 (e 5.0 no horizontal)
+  barEvalH: "#2D9DA1", // evaluation horizontal, média < 5
+  barEvalV: "#6A99D0", // evaluation vertical (cor uniforme)
+  heroBg: "#0F2A2E",
+} as const;
+
+/** Cores que o seletor de cor por barra oferece (as mesmas três do antigo). */
+export const REPORT_PICKER = [REPORT.barLow, REPORT.barMid, REPORT.barHigh] as const;

@@ -1,0 +1,19 @@
+# O que NÃO sobe para a Vercel (deploy direto do computador, sem GitHub — regra do workspace:
+# nunca push, há dados de clientes). Só vai o código da app; documentação, levantamento,
+# tickets e scripts de migração ficam locais.
+.env*
+.claude/
+levantamento/
+issues/
+docs/
+assets/
+supabase/
+scripts/
+db/seed/
+map.md
+CONTEXT.md
+SESSION_INDEX.md
+README.md
+CLAUDE.md
+AGENTS.md
+tsconfig.tsbuildinfo
