@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| **Estado** | 🟢 Em produção desde 3 nov 2026 — **mas o código de produção está no branch `worktree-paridade-antigo`** (35 commits à frente do `main`, por juntar) |
+| **Estado** | 🟢 Em produção desde 3 nov 2026 · código de produção no `main` |
 | **Última alteração** | 2026-11-10 — gravação automática das edições do relatório; `INVENTARIO.md` |
 | **Tipo** | Next.js 16 + Neon (base própria) + Supabase (só contrato de leitura) |
-| **Onde corre** | Vercel `reportstudio-m4t.vercel.app` (deploy direto do computador, sem Git) · local `npm run dev` |
+| **Onde corre** | Vercel `reportstudio-m4t.vercel.app` · repo privado `MIND4TIME/reportstudioevolution` (push para `main` → deploy) · local `npm run dev` |
 | **Quem usa** | Gonçalo / equipa OP (password da app) |
 | **Dados de clientes** | Sim (respostas de formandos, nomes de clientes) |
 
@@ -17,6 +17,7 @@
 
 > Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
 
+- **2026-11-30** — Código de produção juntado ao `main` (incluindo o seletor de vários programas e períodos, que já estava em produção) e repo privado no GitHub ligado à Vercel: o deploy passa a ser por push para `main`.
 - **2026-11-27** — Sugestão de formador (QUALIS) pesada por projeto/notas/proximidade; tabela `rg_recursos_apagados` para recursos apagados do RG.
 - **2026-11-27** — QUALIS: sugestão de formador em cada linha, para validar com um clique.
 - **2026-11-27** — QUALIS: sugestões de formador por turma (perguntas, relatório, Resource Guru) para escolher com um clique.
@@ -73,7 +74,6 @@ flowchart LR
 
 ## Pendentes
 
-- **Juntar o branch `worktree-paridade-antigo` ao `main`** (produção está no branch).
 - Backfill do histórico parte 2 (~5 483 linhas só na Sheet) — precisa dos dados da Sheet do Gonçalo.
 - Edições versionadas + "Ver original" (ADR 0002).
 - Carregar "Ligar ao Resource Guru" no /curadoria de produção (uma vez).
