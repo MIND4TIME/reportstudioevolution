@@ -39,7 +39,7 @@ Os dumps vão para o Drive partilhado da M4T, não para o teu disco pessoal.
 Dumps em `Desktop/CLAUDE/dados/arquivo-bds-2026-11-30/` (fora de git), com `SHA256SUMS.txt`.
 Formato `pg_dump -Fc` (restaurar com `pg_restore -d <url> <ficheiro>.dump`) + `.schema.sql` legível.
 Verificação: `pg_restore --list` e contagem de linhas por tabela no dump = `count(*)` na BD.
-**Destino proposto no Drive M4T:** Drive partilhado M4T › Arquivo › Sistemas Gonçalo › `BDs-2026-11-30/`
+**Destino proposto no Drive M4T:** Drive partilhado M4T › `m4t IT/handover GF/arquivo-bds-2026-11-30/` (igual ao `SUCESSOR.md`)
 (só os dumps Neon M4T; os zips `combina` e `checklist-semanal` são pessoais e não vão para lá).
 
 | Item | Uso (hosts nos `.env*` locais + atividade) | Dump | Apagado? |
