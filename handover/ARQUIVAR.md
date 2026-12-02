@@ -36,6 +36,8 @@ Os dumps vão para o Drive partilhado da M4T, não para o teu disco pessoal.
 
 ## BDs e pastas — estado a 30 nov 2026 (fim do dia)
 
+> **Linha vermelha:** nunca apagar, suspender nem mudar de sítio o Neon `steep-feather-71057874` nem o Supabase `iisvudxjyuciuytlfiva` (ReportStudio, m4t-links e QUALIS dependem deles). Ver `CRITICO.md`.
+
 Dumps em `Desktop/CLAUDE/dados/arquivo-bds-2026-11-30/` (fora de git), com `SHA256SUMS.txt`.
 Formato `pg_dump -Fc` (restaurar com `pg_restore -d <url> <ficheiro>.dump`) + `.schema.sql` legível.
 Verificação: `pg_restore --list` e contagem de linhas por tabela no dump = `count(*)` na BD.
