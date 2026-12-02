@@ -45,7 +45,7 @@ Verificação: `pg_restore --list` e contagem de linhas por tabela no dump = `co
 | Item | Uso (hosts nos `.env*` locais + atividade) | Dump | Apagado? |
 |---|---|---|---|
 | Neon `KANBAN_BOARD` (`broad-wildflower-56134439`) | Nenhum `.env` aponta para ele. **BD vazia (0 tabelas)**, compute nunca ativo desde 30 jul. | ✅ 872 B, 0 tabelas (vazia, confere) | ✅ **Apagado a 30 nov 2026** com o teu OK (recuperável no Neon até 7 dez) |
-| Neon `checklists` (`mute-frost-73821490`, org gerida pela Vercel) | **Em uso:** o projeto Vercel `checklists-gf` (`api/state.js`) lê e escreve lá; última escrita 6 nov, última leitura 23 nov. A branch tem bloqueio "vercel production branch": apaga-se removendo a store/integração na Vercel, não pelo Neon. Apagar desliga a versão pública da checklist (o artefacto claude.ai não depende dela). | ✅ 38 KB, 11 tabelas (`checklist_state` 1, `checklist_backups` 16 + `neon_auth` vazio) | ⏳ decisão tua (desligar `checklists-gf`?) |
+| Neon `checklists` (`mute-frost-73821490`, org gerida pela Vercel) | **Em uso:** o projeto Vercel `checklists-gf` (`api/state.js`) lê e escreve lá; última escrita 6 nov, última leitura 23 nov. A branch tem bloqueio "vercel production branch": apaga-se removendo a store/integração na Vercel, não pelo Neon. Apagar desliga a versão pública da checklist (o artefacto claude.ai não depende dela). | ✅ 38 KB, 11 tabelas (`checklist_state` 1, `checklist_backups` 16 + `neon_auth` vazio) | ⏳ **Aprovado a 2 dez** (desligar `checklists-gf` e apagar). Dados sem alterações desde o dump (última escrita 6 nov). Bloqueado: a API Vercel dá 403 e o Neon recusa ("organization is managed by Vercel"); falta fazer no painel da Vercel → Storage → `checklists` → Settings → Delete, e projeto `checklists-gf` → Settings → Pause/Delete |
 | Pasta `checklist-semanal` | — | ✅ `pasta-checklist-semanal.zip` (sem node_modules; testado). Inclui `CHAVE-checklists.txt`. | Pasta mantém-se |
 | Neon `kanban-op` (`aged-heart-20942391`) | **Em produção:** é o `DATABASE_URL` do kanban-op (Vercel); última entrada na inbox hoje 16:17. | ✅ 209 KB, 20 tabelas (inbox 754, tasks 253, envios 178…) — **snapshot de 30 nov; refazer no dia de apagar** | ❌ Não. Só depois de o Quadro pessoal correr no Neon pessoal (ver `PESSOAL.md`, ainda por criar) |
 | Pasta `combina` | Não há projeto Supabase: só `.env.local.example` vazio, nenhum URL `*.supabase.co` no código; dados em `localStorage`. | ✅ `pasta-combina.zip` (sem node_modules/.next; testado) | Nada a apagar |
@@ -54,3 +54,6 @@ Verificação: `pg_restore --list` e contagem de linhas por tabela no dump = `co
 **Achado:** `kanban-op/.env.local` tem `DATABASE_URL_OLD` (e `.env.neon`) a apontar para
 `ep-wandering-rice-aex8q99l` (us-east-2), que **não está em nenhuma das duas orgs Neon** visíveis —
 outra conta, ou já apagado. Não tratado.
+
+## comdashboard (30 nov 2026)
+Só código: bundle em `dados/arquivo-codigo-2026-11-30/` · GitHub arquivado · Vercel e Supabase `myvnjnvnthzxshxidnwu` a apagar pelo Gonçalo (sem dump). Ver `comdashboard.md`.
