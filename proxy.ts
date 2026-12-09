@@ -10,9 +10,9 @@ import { chaveDaPorta, type Porta } from "@/lib/passwords";
 // As duas mudam-se em Definições → Passwords (report_passwords); sem isso vale a variável de ambiente.
 
 const LIVRES = ["/entrar", "/api/entrar", "/report/logo-verde.png"];
-// A Curadoria (e o que só ela usa: ler o Tally à mão, ligar o Resource Guru) também — não é para
+// A Curadoria (e o que só ela usa: ler o Tally à mão) também — não é para
 // toda a gente que entra na app. O cron diário continua a passar pelo CRON_SECRET, em cima.
-const DEFINICOES = ["/definicoes", "/curadoria", "/api/curadoria", "/api/ingest", "/api/auth/resourceguru", "/api/formadores", "/api/definicoes"];
+const DEFINICOES = ["/definicoes", "/curadoria", "/api/curadoria", "/api/ingest", "/api/formadores", "/api/definicoes"];
 
 function semSessao(req: NextRequest, destino: string) {
   const { pathname, search } = req.nextUrl;

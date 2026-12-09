@@ -32,7 +32,7 @@ import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Sec
 import { exportDeckPdf, exportDeckPptx, type ChartExport } from "@/lib/export";
 import { EDITS_VAZIAS, assinaturaEdits, recolherTextos, type ChartCfg, type ReportEdits, type TextoEditado } from "@/lib/report-edits";
 import { formatDateTimeLisbon } from "@/lib/dates";
-import { paraNomeCompleto, paraSigla, type Formador } from "@/lib/formadores";
+import { paraNomeCompleto, type Formador } from "@/lib/formadores";
 
 // ── dados da API ───────────────────────────────────────────────────────────────────────
 interface SecaoData {
@@ -164,63 +164,6 @@ function PageRow({ children, toolbar }: { children: ReactNode; toolbar: ReactNod
   );
 }
 
-/** Linha "Resource Guru sugere: X (n sessões) — usar". Agrega as turmas do relatório: para cada
- * pessoa, as turmas onde é a mais booked. Sem ligação, oferece o botão para ligar. */
-function SugestaoRg(props: {
-  rg: { ligado: boolean; clienteRg?: string | null; turmas: { turma: string; sugestoes: { nome: string; sessoes: number }[] }[] };
-  turmasInfo: { turma: string; formador: string | null }[];
-  formadores: Formador[];
-  onUsar: (nome: string, turmas: string[]) => void;
-}) {
-  const { rg } = props;
-  if (!rg.ligado) {
-    return (
-      <span className="block">
-        Resource Guru não ligado ·{" "}
-        <a href="/api/auth/resourceguru" className="underline" style={{ color: BRAND.teal }}>
-          Ligar ao Resource Guru
-        </a>{" "}
-        para sugerir o formador
-      </span>
-    );
-  }
-  if (rg.clienteRg === null) return <span className="block">Resource Guru: cliente não encontrado — sem sugestão de formador.</span>;
-  const porPessoa = new Map<string, { sessoes: number; turmas: string[] }>();
-  for (const t of rg.turmas) {
-    t.sugestoes.forEach((s, i) => {
-      const e = porPessoa.get(s.nome) ?? { sessoes: 0, turmas: [] };
-      e.sessoes += s.sessoes;
-      if (i === 0) e.turmas.push(t.turma);
-      porPessoa.set(s.nome, e);
-    });
-  }
-  const lista = [...porPessoa.entries()].sort((a, b) => b[1].sessoes - a[1].sessoes).slice(0, 3);
-  if (lista.length === 0) return <span className="block">Resource Guru: sem bookings que identifiquem o formador.</span>;
-  return (
-    <span className="block">
-      Resource Guru sugere:{" "}
-      {lista.map(([nome, e], i) => {
-        const jaGravado = e.turmas.length > 0 && e.turmas.every((t) => props.turmasInfo.find((x) => x.turma === t)?.formador === paraSigla(nome, props.formadores));
-        return (
-          <span key={nome}>
-            {i > 0 && " · "}
-            <b className="text-gray-700">{nome}</b> ({e.sessoes} sess{e.sessoes === 1 ? "ão" : "ões"}
-            {e.turmas.length > 0 && e.turmas.length < props.turmasInfo.length ? `, ${e.turmas.join(", ")}` : ""})
-            {e.turmas.length > 0 &&
-              (jaGravado ? (
-                <span className="text-gray-400"> ✓</span>
-              ) : (
-                <button onClick={() => props.onUsar(nome, e.turmas)} className="ml-1 underline" style={{ color: BRAND.teal }}>
-                  usar
-                </button>
-              ))}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
 /** Pergunta aberta: pagina por altura real e põe cada página na sua linha (com Resumo antes). */
 function TextoRows(props: {
   spec: Extract<PageSpec, { kind: "texto" }>;
@@ -289,8 +232,6 @@ function RelatorioConteudo() {
   const [versao, setVersao] = useState<{ createdAt: string; versoes: number } | null>(null);
   const [aGuardar, setAGuardar] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  // Sugestão de formador pelo que está booked no Resource Guru (só sugere; "usar" grava na turma).
-  const [rg, setRg] = useState<{ ligado: boolean; clienteRg?: string | null; turmas: { turma: string; sugestoes: { nome: string; sessoes: number }[] }[] } | null>(null);
   // Assinatura da última versão gravada (ou do "sem edições") — evita versões repetidas.
   const ultimaAssinatura = useRef(assinaturaEdits(EDITS_VAZIAS));
   const deckRef = useRef<HTMLDivElement>(null);
@@ -326,10 +267,6 @@ function RelatorioConteudo() {
           ultimoFormador.current = typeof tr === "string" ? tr.trim() : null;
         }
         setData(d);
-        fetch(`/api/report/formador-sugestao?${qs}`)
-          .then((r) => r.json())
-          .then((s) => !s.error && setRg(s))
-          .catch(() => {});
       })
       .catch(() => setErro("Erro ao carregar o relatório."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -492,20 +429,6 @@ function RelatorioConteudo() {
     const gravado: string = r.formador ?? formador; // sigla, quando o nome está nas Definições
     setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (alvo.includes(t.turma) ? { ...t, formador: gravado, fonte: "override" as const } : t)) });
     return `Formador "${gravado}" gravado em ${alvo.length} turma${alvo.length > 1 ? "s" : ""}: ${alvo.join(", ")}.`;
-  }
-
-  /** "usar" numa sugestão do Resource Guru: grava esse formador nas turmas onde é o mais booked. */
-  async function usarSugestao(nome: string, turmas: string[]) {
-    if (!data || turmas.length === 0) return;
-    const r = await fetch("/api/report/formador", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sigla: data.sigla, programa: data.programa, turmas, formador: nome }),
-    }).then((res) => res.json());
-    if (r.error) return setAviso(`Erro ao gravar o formador: ${r.error}`);
-    const gravado: string = r.formador ?? nome;
-    setData((d) => d && { ...d, turmasInfo: d.turmasInfo.map((t) => (turmas.includes(t.turma) ? { ...t, formador: gravado, fonte: "override" as const } : t)) });
-    setAviso(`Formador "${gravado}" gravado em ${turmas.join(", ")} (sugestão do Resource Guru).`);
   }
 
   /** Agenda uma gravação automática (adia enquanto houver alterações seguidas). */
@@ -743,7 +666,6 @@ function RelatorioConteudo() {
             <p className="text-xs text-gray-500">
               {data.turmas.join(", ")} · {data.responseCountGlobal} respostas
               {pendentes.length > 0 && <span className="text-amber-600"> · formador por confirmar em {pendentes.map((t) => t.turma).join(", ")}</span>}
-              {rg && !original && <SugestaoRg rg={rg} turmasInfo={data.turmasInfo} formadores={data.formadores ?? []} onUsar={usarSugestao} />}
               {aviso && (
                 <span className="block" style={{ color: BRAND.teal }}>
                   {aviso}

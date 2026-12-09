@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "sigla, programa, turmas e formador são obrigatórios" }, { status: 400 });
   }
   try {
-    // Nome completo (escrito no banner ou vindo do Resource Guru) → sigla da lista, se existir.
+    // Nome completo (escrito no banner) → sigla da lista, se existir.
     const formador = paraSigla(escrito, await lerFormadores());
     for (const turma of b.turmas) {
       await db()`

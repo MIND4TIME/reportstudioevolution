@@ -50,24 +50,15 @@ interface SugestoesTodas {
     string,
     {
       relatorio?: { siglas: string[]; fonte: string };
-      rg?: { proposta: string[]; confianca: "provavel" | "duvida"; candidatos: { sigla: string; peso: number }[] };
     }
   >;
-  rgLigado: boolean;
-  rgAviso: string | null;
-  apagados: { id: number; bookings: number }[]; // recursos apagados no RG ainda sem sigla
 }
-
-/** Palpites (27 nov 2026) para os recursos apagados no Resource Guru, pelo "quem deu?" das turmas onde
- *  aparecem na folha. Só sugestão no campo — vale o que o Gonçalo gravar. */
-const PALPITE_APAGADOS: Record<number, string> = { 838642: "MT", 796057: "DM", 855157: "DM", 789475: "MS" };
 
 /** "CFA EL T1 set. 26" → "cfa el t1 set.26" (para casar turmas escritas de formas ligeiramente diferentes). */
 const comparavel = (s: string) => s.trim().replace(/\s+/g, " ").replace(/\.\s+/g, ".").toLowerCase();
 
 interface Sugestao {
   relatorio: { siglas: string[]; fonte: string; texto: string } | null;
-  rg: { ligado: boolean; cliente?: string | null; sugestoes?: { sigla: string; nome: string; sessoes: number }[]; aviso?: string } | null;
 }
 
 const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("pt-PT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
@@ -108,7 +99,7 @@ function quemAuto(l: Linha): string {
     .join(", ");
 }
 
-/** Opções de "quem deu?" para escolher com um clique: das perguntas, do relatório e do Resource Guru. */
+/** Opções de "quem deu?" para escolher com um clique: das perguntas e do relatório. */
 function SugestoesQuem({
   perguntas,
   sug,
@@ -125,19 +116,14 @@ function SugestoesQuem({
   if (sug && sug !== "a carregar") {
     if (sug.relatorio?.siglas.length)
       fontes.push({
-        rotulo: sug.relatorio.fonte === "override" ? "Relatório (corrigido à mão)" : "Relatório (Resource Guru)",
+        rotulo: sug.relatorio.fonte === "override" ? "Relatório (corrigido à mão)" : "Relatório (contrato)",
         siglas: sug.relatorio.siglas.map((s) => ({ sigla: s })),
-      });
-    if (sug.rg?.sugestoes?.length)
-      fontes.push({
-        rotulo: `Resource Guru — bookings${sug.rg.cliente ? ` de ${sug.rg.cliente}` : ""}`,
-        siglas: sug.rg.sugestoes.map((s) => ({ sigla: s.sigla, extra: `${s.sessoes} pts` })),
       });
   }
   return (
     <div className="space-y-1.5">
       <p className="text-xs text-gray-500">Sugestões — clica para escolher (podes escolher mais do que um)</p>
-      {sug === "a carregar" && <p className="text-xs text-gray-400">A procurar no relatório e no Resource Guru…</p>}
+      {sug === "a carregar" && <p className="text-xs text-gray-400">A procurar no relatório…</p>}
       {fontes.map((f) => (
         <div key={f.rotulo} className="flex items-center gap-2 flex-wrap">
           <span className="text-xs text-gray-400 w-48 shrink-0">{f.rotulo}</span>
@@ -161,56 +147,9 @@ function SugestoesQuem({
       ))}
       {sug !== "a carregar" && fontes.length === 0 && (
         <p className="text-xs text-gray-400">
-          Sem sugestões{sug && sug.rg && !sug.rg.ligado ? " (Resource Guru não ligado — Curadoria → Ligar ao Resource Guru)" : ""}. Escreve as iniciais à mão.
+          Sem sugestões. Escreve as iniciais à mão.
         </p>
       )}
-      {sug && sug !== "a carregar" && sug.rg?.aviso && <p className="text-xs text-gray-400">{sug.rg.aviso}</p>}
-    </div>
-  );
-}
-
-/** Recursos apagados no Resource Guru: sem nome na API, mas com bookings antigos. Dar-lhes a sigla
- *  faz a sugestão deixar de os perder (vale a partir do próximo carregamento da página). */
-function RecursosApagados({ apagados }: { apagados: { id: number; bookings: number }[] }) {
-  const [valores, setValores] = useState<Record<number, string>>({});
-  const [gravados, setGravados] = useState<Record<number, string>>({});
-  async function gravar(id: number) {
-    const sigla = (valores[id] ?? PALPITE_APAGADOS[id] ?? "").trim().toUpperCase();
-    if (!sigla) return;
-    const r = await fetch("/api/curadoria/qualis/recursos", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceId: id, sigla }) });
-    if (r.ok) setGravados((g) => ({ ...g, [id]: sigla }));
-  }
-  return (
-    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 space-y-2">
-      <p className="text-xs text-gray-600">
-        <b>Recursos apagados no Resource Guru</b> — continuam nos bookings antigos, mas sem nome. Diz quem eram para as sugestões não os perderem.
-      </p>
-      <div className="flex flex-wrap gap-3">
-        {apagados.map((a) => (
-          <div key={a.id} className="flex items-center gap-1.5 text-xs">
-            <span className="text-gray-500">
-              #{a.id} <span className="text-gray-400">({a.bookings} bookings)</span>
-            </span>
-            {gravados[a.id] ? (
-              <span className="font-semibold" style={{ color: BRAND.teal }}>
-                ✓ {gravados[a.id]}
-              </span>
-            ) : (
-              <>
-                <input
-                  className="w-14 px-2 py-1 border border-gray-200 rounded-md"
-                  placeholder={PALPITE_APAGADOS[a.id] ? `${PALPITE_APAGADOS[a.id]}?` : "sigla"}
-                  value={valores[a.id] ?? ""}
-                  onChange={(e) => setValores((v) => ({ ...v, [a.id]: e.target.value }))}
-                />
-                <button onClick={() => gravar(a.id)} className="px-2 py-1 rounded-md text-white" style={{ background: BRAND.teal }}>
-                  {valores[a.id] ? "Gravar" : PALPITE_APAGADOS[a.id] ? `É ${PALPITE_APAGADOS[a.id]}` : "Gravar"}
-                </button>
-              </>
-            )}
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
@@ -251,7 +190,7 @@ export default function QualisPage() {
         setDados(j);
       })
       .catch((e: Error) => setErro(e.message));
-    // Sugestões de "quem deu?" para todas as turmas (relatório + Resource Guru) — pode demorar uns segundos.
+    // Sugestões de "quem deu?" para todas as turmas (relatório).
     fetch("/api/curadoria/qualis/sugestoes", { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => setTodas(j.error ? null : j))
@@ -264,25 +203,15 @@ export default function QualisPage() {
     return m;
   }, [todas]);
 
-  /** A melhor sugestão de "quem deu?" para uma linha: perguntas > relatório > Resource Guru. */
+  /** A melhor sugestão de "quem deu?" para uma linha: perguntas > relatório. */
   const proposta = useCallback(
-    // Confiança medida contra o "quem deu?" já preenchido na folha (27 nov 2026): relatório 81/83 certas,
-    // Resource Guru 8/18 → as do RG ficam "a confirmar" e não entram no "Validar todas".
+    // Confiança medida contra o "quem deu?" já preenchido na folha (27 nov 2026): relatório 81/83 certas.
     (l: Linha): { siglas: string[]; fonte: string; confianca: "alta" | "baixa"; alternativas?: string[] } | null => {
       const perg = quemAuto(l);
       if (perg) return { siglas: perg.split(", "), fonte: "perguntas", confianca: "alta" };
       const s = sugDe.get(comparavel(l.ident));
       if (s?.relatorio?.siglas.length)
         return { siglas: s.relatorio.siglas, fonte: s.relatorio.fonte === "override" ? "relatório (à mão)" : "relatório", confianca: "alta" };
-      if (s?.rg?.proposta.length) {
-        const pesos = s.rg.candidatos.map((x) => `${x.sigla} ${Math.round(x.peso)}`).join(" · ");
-        return {
-          siglas: s.rg.proposta,
-          fonte: `Resource Guru — ${s.rg.confianca === "provavel" ? "provável" : "dúvida"} (pontos: ${pesos})`,
-          confianca: "baixa",
-          alternativas: s.rg.confianca === "duvida" ? s.rg.candidatos.map((x) => x.sigla).filter((x) => !s.rg!.proposta.includes(x)).slice(0, 2) : [],
-        };
-      }
       return null;
     },
     [sugDe],
@@ -492,12 +421,6 @@ export default function QualisPage() {
           </div>
 
           {erro && <p className="text-sm text-red-500">{erro}</p>}
-          {todas && todas !== "a carregar" && !todas.rgLigado && (
-            <p className="text-xs text-gray-400">Resource Guru não ligado — as sugestões vêm só das perguntas e do relatório.</p>
-          )}
-          {todas && todas !== "a carregar" && todas.apagados?.length > 0 && (
-            <RecursosApagados apagados={todas.apagados} />
-          )}
           {!dados && !erro && <p className="text-sm text-gray-400">A carregar…</p>}
 
           {dados && (
@@ -562,7 +485,7 @@ export default function QualisPage() {
                                         await validar(l, p.siglas);
                                         await carregar();
                                       }}
-                                      title={p.confianca === "baixa" ? "Sugestão do Resource Guru — confirma antes" : undefined}
+                                      title={p.confianca === "baixa" ? "Sugestão incerta — confirma antes" : undefined}
                                       disabled={aValidar.has(l.ident)}
                                       className="text-xs font-medium px-2 py-0.5 rounded-md text-white disabled:opacity-40"
                                       style={{ background: BRAND.teal }}

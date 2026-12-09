@@ -20,12 +20,10 @@ só os nomes: `sed -E 's/=.*/=…/' .env.local`.
 | `CRON_SECRET` (fallback `RSE_CRON_SECRET`) | Cron Vercel → `/api/ingest/tally`; o `proxy.ts` deixa passar | `proxy.ts`, `app/api/ingest/tally` | ✅ | Qualquer string aleatória |
 | `VERCEL_APP_PASSWORD` → **`APP_PASSWORD`** na Vercel | Password do ecrã `/entrar` (fallback enquanto não houver linha em `report_passwords`) | `lib/passwords.ts`, `proxy.ts` | ✅ (renomeada) | Mudar na app: Definições → Passwords |
 | `DEFINICOES_PASSWORD` | 2.ª porta (`/entrar-definicoes`) | idem | ✅ | idem |
-| `RESOURCE_GURU_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | App OAuth própria do RG | `lib/resource-guru.ts` | ✅ | developers.resourceguruapp.com; redirect prod = `https://reportstudio-m4t.vercel.app/api/auth/resourceguru/callback` |
-| `RESOURCE_GURU_ACCOUNT` | Subdomínio RG (omissão `mind4time`) | `lib/resource-guru.ts` | ❌ (não precisa) | — |
 | `VERCEL_OIDC_TOKEN` | Gerado pela CLI (`vercel env pull`) | — | — | Automático |
 
-Segredos guardados **na base** (Neon), não em env: `report_passwords` (hash PBKDF2 das 2 portas),
-`rg_tokens` (tokens OAuth do Resource Guru — ligar em `/curadoria` → "Ligar ao Resource Guru").
+Segredos guardados **na base** (Neon), não em env: `report_passwords` (hash PBKDF2 das 2 portas).
+(`rg_tokens` e `rg_recursos_apagados` ficaram do Resource Guru, removido a 9 dez 2026 — sem uso.)
 
 ## 2. Serviços externos e IDs
 
@@ -38,7 +36,6 @@ Segredos guardados **na base** (Neon), não em env: `report_passwords` (hash PBK
 | Supabase contrato | `iisvudxjyuciuytlfiva` (rotulado "M4T-DEV" = **produção real** do m4t-op) | Só leitura, só `rse_contract.*` |
 | Supabase antigo | `wljjwudodkcyibhrurqi` | Por apagar |
 | Supabase "FLOWISE" | `myvnjnvnthzxshxidnwu` | Nada a ver com isto |
-| Resource Guru | conta `mind4time`, API `api.resourceguruapp.com/v1/mind4time` | |
 | Git | sem remoto; push pedido para `MIND4TIME/reportstudio-evolution` (feito à mão por ele) | Regra: push nunca pelo Claude |
 
 ## 3. Base própria — tabelas por migração (`db/*.sql`, aplicar: `node scripts/apply-schema.mjs`)
@@ -73,7 +70,6 @@ Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` 
 | Edições versionadas | `lib/report-edits.ts` + rota `api/report/edits` |
 | Curadoria (rótulos, ordem, perguntas abertas) | `lib/report-curadoria.ts`; config avaliação geral `lib/avaliacao-config.ts` |
 | Formadores sigla ↔ nome | `lib/formadores.ts`: `paraSigla`, `paraNomeCompleto` |
-| Resource Guru | `lib/resource-guru.ts` (OAuth + `rgBookings`…), sugestão `lib/rg-sugestao.ts` |
 | Sessão / passwords | `lib/sessao.ts` (cookie HMAC 30 d), `lib/passwords.ts`, `lib/entrar.ts`, `proxy.ts` |
 | Arquivo | `lib/arquivo.ts` |
 | UI base | `components/Modal.tsx`, `AppHeader.tsx` (barra M4T), `DefinicoesTabs.tsx`, `QuestionBarChart.tsx` |
@@ -84,9 +80,9 @@ Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` 
 Páginas: `/` seletor · `/relatorio` · `/curadoria` · `/definicoes` (= `/curadoria/relatorio`) ·
 `/entrar` · `/entrar-definicoes`.
 
-API (`app/api/…`): `report/{data,scope,edits,archive,formador,formador-sugestao}` ·
+API (`app/api/…`): `report/{data,scope,edits,archive,formador}` ·
 `curadoria/{identificador,relatorio,formadores,regras}` · `ingest/tally` (cron) ·
-`verificacao/tally` · `auth/resourceguru/{,callback,estado}` · `definicoes/passwords` ·
+`verificacao/tally` · `definicoes/passwords` ·
 `entrar`, `entrar-definicoes` · `formadores` · `respostas` · `migrate/{historico,em-falta}`
 (só local, desligadas em produção).
 

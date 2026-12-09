@@ -15,14 +15,14 @@ const norm = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** "Dulce Silva", "Dulce Maria Silva" (Resource Guru) ou "ds" → "DS". Sem correspondência, devolve o valor tal como veio. */
+/** "Dulce Silva", "Dulce Maria Silva" ou "ds" → "DS". Sem correspondência, devolve o valor tal como veio. */
 export function paraSigla(valor: string, lista: Formador[]): string {
   const v = norm(valor);
   const porSigla = lista.find((f) => norm(f.sigla) === v);
   if (porSigla) return porSigla.sigla;
   const porNome = lista.find((f) => f.nome && norm(f.nome) === v);
   if (porNome) return porNome.sigla;
-  // Primeiro + último nome iguais (o RG pode trazer nomes do meio).
+  // Primeiro + último nome iguais (pode vir com nomes do meio).
   const p = v.split(" ");
   const porPontas = lista.filter((f) => {
     if (!f.nome) return false;

@@ -17,6 +17,7 @@
 
 > Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
 
+- **2026-12-09** — Resource Guru removido da app: ligação OAuth, sugestão de formador no relatório e no QUALIS, e as variáveis `RESOURCE_GURU_*`. As sugestões de "quem deu?" no QUALIS ficam só pelas perguntas e pelo relatório. As tabelas `rg_tokens` e `rg_recursos_apagados` ficam no Neon, sem uso.
 - **2026-11-30** — Código de produção juntado ao `main` (incluindo o seletor de vários programas e períodos, que já estava em produção) e repo privado no GitHub ligado à Vercel: o deploy passa a ser por push para `main`.
 - **2026-11-27** — Sugestão de formador (QUALIS) pesada por projeto/notas/proximidade; tabela `rg_recursos_apagados` para recursos apagados do RG.
 - **2026-11-27** — QUALIS: sugestão de formador em cada linha, para validar com um clique.
@@ -34,7 +35,7 @@
 
 Gerar os **relatórios de assessment/evaluation de formação** que hoje o `m4t-op` produz — mesmo conteúdo, secções e
 cálculos — mas com o input obtido **sem intervenção manual**: respostas puxadas do Tally, formador e datas
-derivados do Resource Guru, sem Google Sheets.
+derivados do contrato (`turma_info`) ou corrigidos à mão, sem Google Sheets.
 
 ## Objetivo
 
@@ -46,9 +47,8 @@ equivalentes (validado: 40 de 43 iguais; 3 diferem só no nome completo vs apeli
 | Plataforma | Direção | Para quê |
 |---|---|---|
 | Tally (API REST) | só lê | Respostas de todos os forms, pull diário |
-| Neon `steep-feather-71057874` | lê/escreve | Base própria (`rse_*`, `report_*`, `rg_tokens`) — igual em local e prod |
+| Neon `steep-feather-71057874` | lê/escreve | Base própria (`rse_*`, `report_*`) — igual em local e prod |
 | Supabase `iisvudxjyuciuytlfiva` (produção do m4t-op) | só lê, só schema `rse_contract` | Contrato de leitura (4 views) |
-| Resource Guru (OAuth próprio) | só lê | Formador e datas por turma |
 | Vercel | aloja | App + cron diário 06:30 UTC (ingestão Tally) |
 | PDF / PPTX (jspdf, pptxgenjs) | exporta | Relatórios |
 
@@ -59,7 +59,6 @@ flowchart LR
   TL[Tally API] -->|"cron 06:30 · só depois do cutoff"| ING["/api/ingest/tally"]
   ING --> DB[(Neon rse_responses)]
   SB[Supabase m4t-op<br/>schema rse_contract] -->|só leitura| APP
-  RG[Resource Guru] -->|formador · datas| APP
   DB --> APP[App ReportStudio]
   CUR["/curadoria<br/>identificadores · overrides · textos"] --> DB
   APP --> SEL[Seletor Cliente → Programa → Período]
@@ -76,7 +75,6 @@ flowchart LR
 
 - Backfill do histórico parte 2 (~5 483 linhas só na Sheet) — precisa dos dados da Sheet do Gonçalo.
 - Edições versionadas + "Ver original" (ADR 0002).
-- Carregar "Ligar ao Resource Guru" no /curadoria de produção (uma vez).
 - Apagar o projeto Supabase antigo `wljjwudodkcyibhrurqi`.
 
 ## Ligações
