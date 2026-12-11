@@ -31,10 +31,12 @@ import {
   TextPage,
   SummaryPage,
   usePaginacao,
+  useTextosDeck,
   DeckEditContext,
 } from "@/components/report/DeckPages";
 import type { Participante, QuestionAverage } from "@/lib/report";
-import { SECAO_HEADER, scopeTemporal, trainers, nomeFicheiro, corBarra, type Secao } from "@/lib/report-deck";
+import { SECAO_HEADER, TEXTOS_DECK, scopeTemporal, trainers, nomeFicheiro, corBarra, type Secao } from "@/lib/report-deck";
+import type { Idioma } from "@/lib/equivalencias";
 import { exportDeckPdf, exportDeckPptx, type ChartExport } from "@/lib/export";
 import { EDITS_VAZIAS, assinaturaEdits, recolherTextos, type ChartCfg, type ReportEdits, type TextoEditado } from "@/lib/report-edits";
 import { formatDateTimeLisbon } from "@/lib/dates";
@@ -74,7 +76,14 @@ export interface ReportData {
     subtitulo: string | null;
     locked: boolean;
     skipAssessmentCharts: boolean;
-    rotulos: Record<string, string>; // question → rótulo curto curado
+    rotulos: Record<string, string>; // question → rótulo curto curado (idioma automático)
+    /** Texto completo das perguntas juntadas ("≡chave" → texto), idioma automático. */
+    titulos: Record<string, string>;
+    /** Rótulos/textos quando o relatório tem idioma escolhido (ADR 0004). */
+    porIdioma: Record<Idioma, { rotulos: Record<string, string>; titulos: Record<string, string> }>;
+    subtituloEn: string | null;
+    /** Idioma por defeito do programa (Definições); null = automático. */
+    idioma: Idioma | null;
   };
 }
 
@@ -179,21 +188,23 @@ export function PageRow({ children, toolbar }: { children: ReactNode; toolbar: R
 /** Pergunta aberta: pagina por altura real e põe cada página na sua linha (com Resumo antes). */
 function TextoRows(props: {
   spec: Extract<PageSpec, { kind: "texto" }>;
+  /** Texto a mostrar como título (a pergunta, ou o texto da métrica se foi juntada). */
+  titulo: string;
   apagadas: ReadonlySet<string>;
   temResumo: boolean;
   onApagar: (pageId: string) => void;
   onResumo: () => void;
 }) {
   const { spec } = props;
-  const { chunks, medidor } = usePaginacao(spec.question, spec.answers);
-  const header = SECAO_HEADER[spec.sec];
+  const { chunks, medidor } = usePaginacao(props.titulo, spec.answers);
+  const header = useTextosDeck().secao[spec.sec];
   const resumoId = `${spec.id}#resumo`;
   return (
     <>
       {medidor}
       {props.temResumo && !props.apagadas.has(resumoId) && (
         <PageRow toolbar={<Btn tone="danger" onClick={() => props.onApagar(resumoId)}>Apagar</Btn>}>
-          <SummaryPage pageId={resumoId} header={header} question={spec.question} />
+          <SummaryPage pageId={resumoId} header={header} question={props.titulo} />
         </PageRow>
       )}
       {(chunks ?? []).map((answers, i) => {
@@ -213,7 +224,7 @@ function TextoRows(props: {
               </>
             }
           >
-            <TextPage pageId={pageId} header={header} titulo={i === 0 ? spec.question : null} answers={answers} />
+            <TextPage pageId={pageId} header={header} titulo={i === 0 ? props.titulo : null} answers={answers} />
           </PageRow>
         );
       })}
@@ -235,6 +246,8 @@ export interface ProgramaDeckHandle {
 /** Estado de um bloco que o combinado mostra no cabeçalho e usa na capa geral. */
 export interface ProgramaDeckEstado {
   data: ReportData | null;
+  /** Idioma dos textos fixos deste bloco (o combinado usa-o na capa geral). */
+  idioma: Idioma;
   aGuardar: boolean;
   erro: string | null;
 }
@@ -269,6 +282,8 @@ export default function ProgramaDeck(props: {
   const [retiradas, setRetiradas] = useState<Set<string>>(new Set()); // perguntas abertas tiradas deste relatório
   const [charts, setCharts] = useState<Record<string, ChartCfg>>({});
   const [rotulos, setRotulos] = useState<Record<Secao, Record<string, string>>>({ assessment: {}, evaluation: {} });
+  // Idioma escolhido neste relatório (gravado com as edições); null = o do programa, senão automático.
+  const [idiomaRel, setIdiomaRel] = useState<Idioma | null>(null);
   const [painel, setPainel] = useState<Painel | null>(null);
   // Textos editados que o deck usa ao montar (versão carregada, ou rascunho ao voltar do original).
   const [textosBase, setTextosBase] = useState<Record<string, TextoEditado>>({});
@@ -308,6 +323,7 @@ export default function ProgramaDeck(props: {
           setRetiradas(new Set(e.retiradas ?? []));
           setCharts(e.charts);
           setRotulos(e.rotulos);
+          setIdiomaRel(e.idioma ?? null);
           setTextosBase(e.textos);
           textosSoIndividual.current = Object.fromEntries(Object.entries(e.textos).filter(([k]) => SO_NO_INDIVIDUAL(k)));
           setVersao({ createdAt: ed.createdAt, versoes: ed.versoes });
@@ -325,6 +341,16 @@ export default function ProgramaDeck(props: {
     () => (data ? buildPages(data, original ? EDITS_VAZIAS_SET : extras, original ? EDITS_VAZIAS_SET : retiradas, emBloco) : []),
     [data, extras, retiradas, original, emBloco],
   );
+  // Idioma: o do relatório, senão o do programa; null = automático (textos fixos em PT, perguntas
+  // juntadas no idioma da maioria das respostas). Vale também no "Ver original" (é apresentação).
+  const idiomaEsc: Idioma | null = idiomaRel ?? data?.curadoria.idioma ?? null;
+  const lang: Idioma = idiomaEsc ?? "pt";
+  const cur = useMemo(
+    () => (!data ? { rotulos: {}, titulos: {} } : idiomaEsc ? data.curadoria.porIdioma[idiomaEsc] : { rotulos: data.curadoria.rotulos, titulos: data.curadoria.titulos }),
+    [data, idiomaEsc],
+  ) as { rotulos: Record<string, string>; titulos: Record<string, string> };
+  const tituloDe = useCallback((q: string) => cur.titulos[q] ?? q, [cur]);
+
   const chartSpecs = useMemo(() => {
     const m = new Map<string, Extract<PageSpec, { kind: "chart" }>>();
     for (const p of pages) if (p.kind === "chart") m.set(p.id, p);
@@ -355,12 +381,13 @@ export default function ProgramaDeck(props: {
         .filter((a) => !cfg.excluidas.includes(a.question))
         .map((a) => ({
           question: a.question,
-          label: rotulosV[spec.sec][a.question] ?? data?.curadoria.rotulos[a.question] ?? a.question,
+          titulo: tituloDe(a.question),
+          label: rotulosV[spec.sec][a.question] ?? cur.rotulos[a.question] ?? tituloDe(a.question),
           media: a.media,
           cor: cfg.cores[a.question] ?? corBarra(a.media, spec.sec, cfg.orientacao),
         }));
     },
-    [chartSpecs, cfgOf, rotulosV, data],
+    [chartSpecs, cfgOf, rotulosV, cur, tituloDe],
   );
 
   const chartExport = useCallback(
@@ -389,6 +416,7 @@ export default function ProgramaDeck(props: {
       rotulos,
       extras: [...extras],
       retiradas: [...retiradas],
+      idioma: idiomaRel,
     };
   }
   /** Há alterações por gravar? (para o aviso do browser ao sair) */
@@ -465,7 +493,7 @@ export default function ProgramaDeck(props: {
   async function gravarFormador(valor: TextoEditado | undefined): Promise<string | null> {
     if (!data || typeof valor !== "string") return null;
     const formador = valor.trim();
-    if (!formador || formador.toLowerCase() === "por confirmar") return null;
+    if (!formador || ["por confirmar", "to be confirmed"].includes(formador.toLowerCase())) return null;
     const semFormador = data.turmasInfo.filter((t) => !t.formador).map((t) => t.turma);
     const alvo = semFormador.length > 0 ? semFormador : data.turmas.length === 1 ? data.turmas : [];
     if (alvo.length === 0) return "Formador editado só neste relatório — com várias turmas, corrige cada uma no /curadoria.";
@@ -499,7 +527,7 @@ export default function ProgramaDeck(props: {
     if (!data || original) return;
     agendarGuardar(800);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apagadas, resumos, charts, rotulos, extras, retiradas]);
+  }, [apagadas, resumos, charts, rotulos, extras, retiradas, idiomaRel]);
 
   // Texto escrito no deck → guardar após 2 s sem escrever, ou logo ao sair do campo.
   useEffect(() => {
@@ -546,6 +574,11 @@ export default function ProgramaDeck(props: {
       void guardar({ auto: true }); // lê o deck já, antes de trocar
     }
   }
+  /** Mudar o idioma remonta o deck (textos fixos novos) sem perder o que se escreveu. */
+  function escolherIdioma(i: Idioma | null) {
+    antesDeAlternar();
+    setIdiomaRel(i);
+  }
   function alternarOriginal() {
     antesDeAlternar();
     setModo(original ? "editado" : "original");
@@ -565,8 +598,8 @@ export default function ProgramaDeck(props: {
   }));
   const onEstado = bloco?.onEstado;
   useEffect(() => {
-    onEstado?.({ data, aGuardar, erro });
-  }, [onEstado, data, aGuardar, erro]);
+    onEstado?.({ data, idioma: lang, aGuardar, erro });
+  }, [onEstado, data, lang, aGuardar, erro]);
 
   async function handleExport(tipo: "pdf" | "pptx") {
     if (!data || !deckRef.current) return;
@@ -590,7 +623,22 @@ export default function ProgramaDeck(props: {
   if (erro) return <p className="text-sm text-red-500">{bloco ? `${programa}: ${erro}` : erro}</p>;
   if (!data) return <p className="text-sm text-gray-400">{bloco ? `${programa}: a carregar…` : "A carregar…"}</p>;
 
-  const scope = scopeTemporal(data.turmasInfo);
+  const scope = scopeTemporal(data.turmasInfo, lang);
+  const t = TEXTOS_DECK[lang];
+  // Idioma deste relatório (gravado com as edições). Vazio = o do programa nas Definições.
+  const seletorIdioma = (pequeno: boolean) =>
+    !original && (
+      <select
+        value={idiomaRel ?? ""}
+        onChange={(e) => escolherIdioma((e.target.value || null) as Idioma | null)}
+        title="Idioma do relatório: cabeçalhos, rótulos e títulos das perguntas. As respostas ficam como foram escritas."
+        className={`${pequeno ? "px-2 py-1 rounded-md text-xs" : "px-2 py-1.5 rounded-lg text-sm"} border border-gray-200 text-gray-600 font-medium bg-white`}
+      >
+        <option value="">{data.curadoria.idioma ? `Idioma do programa (${data.curadoria.idioma.toUpperCase()})` : "Idioma automático (PT)"}</option>
+        <option value="pt">Português</option>
+        <option value="en">English</option>
+      </select>
+    );
   const pendentes = data.turmasInfo.filter((t) => t.fonte === "pendente" || !t.formador);
   // ── Botão "Perguntas": o que aparece neste relatório (sobrepõe-se às Definições só aqui) ──
   const abertaVisivel = (sec: Secao, q: string) =>
@@ -634,7 +682,7 @@ export default function ProgramaDeck(props: {
       case "participantes":
         return (
           <PageRow key={p.id} toolbar={apagarBtn}>
-            <ParticipantTablePage pageId={p.id} turma={p.turma} participantes={p.participantes} rotulos={data!.curadoria.rotulos} />
+            <ParticipantTablePage pageId={p.id} turma={p.turma} participantes={p.participantes} rotulos={cur.rotulos} titulos={cur.titulos} />
           </PageRow>
         );
       case "hero":
@@ -649,9 +697,9 @@ export default function ProgramaDeck(props: {
             <BannerPage
               pageId={p.id}
               titulo={data!.curadoria.titulo ?? data!.programa}
-              subtitulo={data!.curadoria.subtitulo ?? ""}
+              subtitulo={(idiomaEsc === "en" ? data!.curadoria.subtituloEn : null) ?? data!.curadoria.subtitulo ?? ""}
               scope={scope}
-              trainers={paraNomeCompleto(trainers(data!.turmasInfo), data!.formadores ?? [])}
+              trainers={paraNomeCompleto(trainers(data!.turmasInfo, lang), data!.formadores ?? [])}
             />
           </PageRow>
         );
@@ -683,7 +731,7 @@ export default function ProgramaDeck(props: {
           >
             <ChartPage
               pageId={p.id}
-              header={SECAO_HEADER[p.sec]}
+              header={t.secao[p.sec]}
               titulo={p.titulo}
               bars={barsOf(p.id)}
               orientacao={cfg.orientacao}
@@ -699,6 +747,7 @@ export default function ProgramaDeck(props: {
           <TextoRows
             key={p.id}
             spec={p}
+            titulo={tituloDe(p.question)}
             apagadas={apagadasV}
             temResumo={resumosV.has(p.id)}
             onApagar={(pageId) => setPainel({ tipo: "apagar", pageId })}
@@ -767,6 +816,7 @@ export default function ProgramaDeck(props: {
           </button>
           <div className="flex gap-2 items-center">
             <span className="text-gray-400">{estadoGravacao}</span>
+            {seletorIdioma(true)}
             {!original && (
               <button onClick={() => setPainel({ tipo: "extras" })} className="px-2.5 py-1 rounded-md border border-gray-200 text-gray-600 font-medium hover:bg-gray-50 transition">
                 Perguntas
@@ -808,6 +858,7 @@ export default function ProgramaDeck(props: {
                     ? `Guardado automaticamente · ${formatDateTimeLisbon(versao.createdAt)}`
                     : "As alterações são guardadas automaticamente"}
             </span>
+            {seletorIdioma(false)}
             {!original && (
               <button
                 onClick={() => setPainel({ tipo: "extras" })}
@@ -845,9 +896,9 @@ export default function ProgramaDeck(props: {
       )}
 
       {/* key=modo: remonta o deck ao alternar, para os campos editáveis lerem os valores certos */}
-      <DeckEditContext.Provider value={{ textos: original ? {} : textosBase, editavel: !original, prefixo: bloco?.prefixo }}>
+      <DeckEditContext.Provider value={{ textos: original ? {} : textosBase, editavel: !original, prefixo: bloco?.prefixo, idioma: lang }}>
         <div
-          key={modo}
+          key={`${modo}|${lang}`}
           ref={deckRef}
           className={
             bloco
@@ -895,7 +946,7 @@ export default function ProgramaDeck(props: {
                                 onChange={() => (p.numerica ? toggleNumerica(sec, p.question) : toggleAberta(sec, p.question))}
                               />
                               <span>
-                                {p.numerica ? (rotulos[sec][p.question] ?? data.curadoria.rotulos[p.question] ?? p.question) : p.question}
+                                {p.numerica ? (rotulos[sec][p.question] ?? cur.rotulos[p.question] ?? tituloDe(p.question)) : tituloDe(p.question)}
                                 <span className="text-xs text-gray-400"> · {p.numerica ? "gráfico" : "aberta"}</span>
                               </span>
                             </label>
@@ -938,7 +989,7 @@ export default function ProgramaDeck(props: {
       <Modal open={painel?.tipo === "cor"} onClose={() => setPainel(null)} title="Cor da barra" size="sm">
         {painel?.tipo === "cor" && (
           <div className="space-y-3">
-            <p className="text-xs text-gray-500 line-clamp-2">{painel.question}</p>
+            <p className="text-xs text-gray-500 line-clamp-2">{tituloDe(painel.question)}</p>
             <div className="flex gap-2">
               {REPORT_PICKER.map((c) => (
                 <button
@@ -987,9 +1038,9 @@ export default function ProgramaDeck(props: {
             <p className="text-xs text-gray-400">Aplica-se a todos os gráficos desta secção. Enter ou sair do campo para aplicar.</p>
             {painelSpec.averages.map((a) => (
               <label key={a.question} className="block">
-                <span className="block text-[11px] text-gray-400 truncate" title={a.question}>{a.question}</span>
+                <span className="block text-[11px] text-gray-400 truncate" title={tituloDe(a.question)}>{tituloDe(a.question)}</span>
                 <input
-                  defaultValue={rotulos[painelSpec.sec][a.question] ?? data.curadoria.rotulos[a.question] ?? a.question}
+                  defaultValue={rotulos[painelSpec.sec][a.question] ?? cur.rotulos[a.question] ?? tituloDe(a.question)}
                   onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                   onBlur={(e) => {
                     const v = e.target.value.trim();
@@ -1029,7 +1080,7 @@ export default function ProgramaDeck(props: {
                         setCfg(painel.pageId, { excluidas: e.target.checked ? excl.filter((q) => q !== a.question) : [...excl, a.question] })
                       }
                     />
-                    <span>{rotulos[painelSpec.sec][a.question] ?? data.curadoria.rotulos[a.question] ?? a.question}</span>
+                    <span>{rotulos[painelSpec.sec][a.question] ?? cur.rotulos[a.question] ?? tituloDe(a.question)}</span>
                   </label>
                 );
               })}

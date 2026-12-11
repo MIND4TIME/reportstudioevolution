@@ -25,6 +25,7 @@ export interface ProgramConfig {
   subtitle_en: string | null;
   locked: boolean;
   skip_assessment_charts: boolean;
+  idioma?: "pt" | "en" | null;
 }
 
 export interface QuestionLabel {

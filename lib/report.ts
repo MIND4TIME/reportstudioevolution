@@ -35,6 +35,8 @@ export function periodoFrom(turma: string | null, submittedAt: string | null): P
 export interface RespostaRow {
   submissionId: string | null;
   respondentId: string | null;
+  /** Para identificar submissões sem submission_id (ver idSubmissao). */
+  submittedAt?: string | null;
   turma: string | null;
   section: string | null;
   question: string;
@@ -68,9 +70,23 @@ export function computeAverages(rows: RespostaRow[]): QuestionAverage[] {
   });
 }
 
-/** Nº de respostas = submissões distintas (submission_id), igual ao m4t-op. */
+/** Identificador da submissão de cada linha. Normalmente o submission_id. Há linhas do Tally sem
+ * ele (467 em relatórios, dez 2026) mas com respondent_id:
+ *  • se outra linha do mesmo respondente, enviada à mesma hora, tem submission_id, é a mesma
+ *    submissão (são respostas que lhe faltavam — nome, perguntas abertas) → usa esse;
+ *  • senão, respondent_id + hora de envio (o mesmo respondente pode ter mais de um envio).
+ * Sem nenhum dos dois → null (fica de fora, como antes; a 11 dez 2026 não há nenhuma). */
+export function idSubmissao(rows: RespostaRow[]): (r: RespostaRow) => string | null {
+  const envio = (r: RespostaRow) => `${r.respondentId}|${r.submittedAt ?? ""}`;
+  const irmas = new Map<string, string>();
+  for (const r of rows) if (r.submissionId && r.respondentId && !irmas.has(envio(r))) irmas.set(envio(r), r.submissionId);
+  return (r) => r.submissionId ?? (r.respondentId ? (irmas.get(envio(r)) ?? `respondent:${envio(r)}`) : null);
+}
+
+/** Nº de respostas = submissões distintas (submission_id, ou o fallback de idSubmissao), igual ao m4t-op. */
 export function countSubmissions(rows: RespostaRow[]): number {
-  return new Set(rows.map((r) => r.submissionId).filter((id): id is string => Boolean(id))).size;
+  const id = idSubmissao(rows);
+  return new Set(rows.map(id).filter((x): x is string => Boolean(x))).size;
 }
 
 export function groupByTurma<T extends { turma: string | null }>(rows: T[]): Map<string, T[]> {
@@ -88,6 +104,8 @@ const NOME_QUESTION_RE = /\b(nome|name)\b/i;
 export interface Participante {
   submissionId: string;
   nome: string;
+  /** Sem nome nas respostas: nome = "Participante N" (o relatório em EN mostra "Participant N"). */
+  semNome?: boolean;
   respostas: { question: string; value: number }[];
   media: number | null;
 }
@@ -95,11 +113,13 @@ export interface Participante {
 /** Tabela de avaliações individuais — 1 linha por submissão, nome extraído por matching de
  * pergunta ("nome"/"name"), média das respostas numéricas dessa pessoa (output-inventory §3). */
 export function buildParticipantTable(rows: RespostaRow[]): Participante[] {
+  const id = idSubmissao(rows);
   const bySubmission = new Map<string, RespostaRow[]>();
   for (const r of rows) {
-    if (!r.submissionId) continue;
-    if (!bySubmission.has(r.submissionId)) bySubmission.set(r.submissionId, []);
-    bySubmission.get(r.submissionId)!.push(r);
+    const sub = id(r);
+    if (!sub) continue;
+    if (!bySubmission.has(sub)) bySubmission.set(sub, []);
+    bySubmission.get(sub)!.push(r);
   }
 
   let n = 0;
@@ -115,7 +135,7 @@ export function buildParticipantTable(rows: RespostaRow[]): Participante[] {
       .filter((r) => r.answerValue !== null && Number.isFinite(r.answerValue))
       .map((r) => ({ question: r.question, value: r.answerValue as number }));
     const media = respostas.length > 0 ? Math.round((respostas.reduce((a, b) => a + b.value, 0) / respostas.length) * 10) / 10 : null;
-    participantes.push({ submissionId, nome, respostas, media });
+    participantes.push({ submissionId, nome, ...(nomeRow?.answerText?.trim() ? {} : { semNome: true }), respostas, media });
   }
   return participantes;
 }

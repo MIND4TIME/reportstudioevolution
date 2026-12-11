@@ -4,6 +4,7 @@
 // não foi editado acompanha os dados novos.
 
 import type { Orientacao, Secao } from "./report-deck";
+import type { Idioma } from "./equivalencias";
 
 export interface ChartCfg {
   orientacao: Orientacao;
@@ -24,6 +25,8 @@ export interface ReportEdits {
   extras: string[];
   /** Perguntas abertas que as Definições mostram mas que este relatório tira ("secção|pergunta"). */
   retiradas: string[];
+  /** Idioma escolhido neste relatório (null/ausente = o do programa, senão automático). */
+  idioma?: Idioma | null;
 }
 
 export const EDITS_VAZIAS: ReportEdits = { textos: {}, apagadas: [], resumos: [], charts: {}, rotulos: { assessment: {}, evaluation: {} }, extras: [], retiradas: [] };
@@ -39,6 +42,7 @@ export function normalizarEdits(raw: unknown): ReportEdits {
     rotulos: { assessment: e.rotulos?.assessment ?? {}, evaluation: e.rotulos?.evaluation ?? {} },
     extras: e.extras ?? [],
     retiradas: e.retiradas ?? [],
+    idioma: e.idioma ?? null,
   };
 }
 
@@ -51,7 +55,7 @@ export function assinaturaEdits(e: ReportEdits): string {
       : v && typeof v === "object"
         ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, ordenar((v as Record<string, unknown>)[k])]))
         : v;
-  return JSON.stringify(ordenar({ ...e, apagadas: [...e.apagadas].sort(), resumos: [...e.resumos].sort(), extras: [...(e.extras ?? [])].sort(), retiradas: [...(e.retiradas ?? [])].sort() }));
+  return JSON.stringify(ordenar({ ...e, idioma: e.idioma ?? null, apagadas: [...e.apagadas].sort(), resumos: [...e.resumos].sort(), extras: [...(e.extras ?? [])].sort(), retiradas: [...(e.retiradas ?? [])].sort() }));
 }
 
 export function scopeKey(sigla: string, programa: string, turmas: string[]): string {

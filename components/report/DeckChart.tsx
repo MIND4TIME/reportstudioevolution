@@ -10,6 +10,8 @@ import type { Orientacao } from "@/lib/report-deck";
 
 export interface DeckBar {
   question: string;
+  /** Texto completo para o tooltip (perguntas juntadas chamam-se "≡chave"). */
+  titulo?: string;
   label: string;
   media: number;
   cor: string;
@@ -42,7 +44,7 @@ export default function DeckChart({ data, orientacao, barWidth, width, height, o
       <BarChart width={width} height={height} data={rows} layout="vertical" margin={{ top: 20, bottom: 30, left: 10, right: marginRight }}>
         <XAxis type="number" domain={[1, 5]} hide />
         <YAxis type="category" dataKey="eixo" width={200} tickLine={false} axisLine={false} tick={{ fontSize: 15, fill: "#000" }} />
-        <Tooltip formatter={(v) => [Number(v).toFixed(1), "Média"]} labelFormatter={(_, p) => p?.[0]?.payload?.question ?? ""} />
+        <Tooltip formatter={(v) => [Number(v).toFixed(1), "Média"]} labelFormatter={(_, p) => p?.[0]?.payload?.titulo ?? p?.[0]?.payload?.question ?? ""} />
         <Bar dataKey="media" barSize={barWidth} onClick={click} isAnimationActive={false}>
           {rows.map((d) => (
             <Cell key={d.question} fill={d.cor} />
@@ -68,7 +70,7 @@ export default function DeckChart({ data, orientacao, barWidth, width, height, o
     <BarChart width={width} height={height} data={rows} margin={{ top: 24, bottom: 0, left: 90, right: 40 }}>
       <XAxis dataKey="eixo" interval={0} angle={-53} textAnchor="end" height={130} tickLine={false} axisLine={false} tick={{ fontSize: 9, fill: "#000" }} />
       <YAxis domain={[1, 5]} hide />
-      <Tooltip formatter={(v) => [Number(v).toFixed(1), "Média"]} labelFormatter={(_, p) => p?.[0]?.payload?.question ?? ""} />
+      <Tooltip formatter={(v) => [Number(v).toFixed(1), "Média"]} labelFormatter={(_, p) => p?.[0]?.payload?.titulo ?? p?.[0]?.payload?.question ?? ""} />
       <Bar dataKey="media" barSize={barWidth} onClick={click} isAnimationActive={false}>
         {rows.map((d) => (
           <Cell key={d.question} fill={d.cor} />

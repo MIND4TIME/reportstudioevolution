@@ -3,6 +3,7 @@
 
 import { REPORT } from "./brand";
 import { periodoFrom, type Participante } from "./report";
+import type { Idioma } from "./equivalencias";
 
 export type Secao = "assessment" | "evaluation";
 
@@ -11,6 +12,38 @@ export const SECAO_CAPA: Record<Secao, string> = { assessment: "TRAINING ASSESSM
 export const SECAO_BG: Record<Secao, string> = { assessment: "/report/assessment-bg.png", evaluation: "/report/evaluation-bg.png" };
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** Textos fixos do deck por idioma do relatório (ADR 0004). As respostas dos formandos não se
+ * traduzem; os rótulos/títulos das perguntas vêm das equivalências (report_metricas). */
+export const TEXTOS_DECK = {
+  pt: {
+    secao: { assessment: "Assessment", evaluation: "Avaliação" } as Record<Secao, string>,
+    respostas: "NÚMERO DE RESPOSTAS",
+    individuais: "Avaliações Individuais",
+    participante: "Participante",
+    media: "Média",
+    mediaTurma: "Média da turma",
+    resumo: "RESUMO",
+    scope: "Scope Temporal",
+    trainers: "Trainers",
+    porConfirmar: "por confirmar",
+    meses: MESES,
+  },
+  en: {
+    secao: { assessment: "Assessment", evaluation: "Evaluation" } as Record<Secao, string>,
+    respostas: "NUMBER OF RESPONSES",
+    individuais: "Individual Evaluations",
+    participante: "Participant",
+    media: "Average",
+    mediaTurma: "Class average",
+    resumo: "SUMMARY",
+    scope: "Time Scope",
+    trainers: "Trainers",
+    porConfirmar: "to be confirmed",
+    meses: MONTHS,
+  },
+} satisfies Record<Idioma, unknown>;
 
 export interface TurmaInfoLite {
   turma: string;
@@ -51,9 +84,10 @@ export function scopeRange(turmas: TurmaInfoLite[]): { inicio: AnoMes; fim: AnoM
 }
 
 /** "maio – junho 2026" (formato do antigo); mesmo mês → "maio 2026"; anos diferentes → ambos. */
-export function scopeTemporal(turmas: TurmaInfoLite[]): string {
+export function scopeTemporal(turmas: TurmaInfoLite[], idioma: Idioma = "pt"): string {
   const r = scopeRange(turmas);
   if (!r) return "";
+  const MESES = TEXTOS_DECK[idioma].meses;
   const { inicio: i, fim: f } = r;
   if (key(i) === key(f)) return `${MESES[f.mes]} ${f.ano}`;
   if (i.ano !== f.ano) return `${MESES[i.mes]} ${i.ano} – ${MESES[f.mes]} ${f.ano}`;
@@ -61,9 +95,9 @@ export function scopeTemporal(turmas: TurmaInfoLite[]): string {
 }
 
 /** Formadores distintos, pela ordem das turmas. Nunca esconde: sem formador → "por confirmar". */
-export function trainers(turmas: TurmaInfoLite[]): string {
+export function trainers(turmas: TurmaInfoLite[], idioma: Idioma = "pt"): string {
   const nomes = [...new Set(turmas.map((t) => t.formador?.trim()).filter((n): n is string => Boolean(n)))];
-  return nomes.length > 0 ? nomes.join(", ") : "por confirmar";
+  return nomes.length > 0 ? nomes.join(", ") : TEXTOS_DECK[idioma].porConfirmar;
 }
 
 /** "MIND4TIME Training Report maio.26.pptx" — mesmo padrão do antigo, mês do fim do scope. */

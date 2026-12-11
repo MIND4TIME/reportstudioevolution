@@ -10,6 +10,7 @@ import { eFormPadraoAvaliacao } from "@/lib/forms";
 //  • ASSESSMENT — por programa (título/subtítulo/locked/skip em report_program_config).
 // GET ?secao=avaliacao        → perguntas de avaliação de todos os programas + regras gerais.
 // GET ?programa=P365          → perguntas de assessment desse programa + configuração.
+// GET ?secao=equivalencias   → métricas equivalentes (ADR 0004) + perguntas conhecidas para juntar.
 // GET (sem nada)              → lista de programas.
 // POST { acao, ... }          → ver tipo Corpo.
 
@@ -75,6 +76,23 @@ export async function GET(req: NextRequest) {
         forms: [...forms.values()].sort((a, b) => (b.ultima ?? "").localeCompare(a.ultima ?? "")),
       });
     }
+    if (sp.get("secao") === "equivalencias") {
+      const [metricas, equivs, perguntas] = await Promise.all([
+        db()`select chave, tipo, rotulo_pt, rotulo_en, titulo_pt, titulo_en, sort_order from report_metricas order by sort_order nulls last, chave`,
+        db()`select question, chave, idioma from report_question_equivalences order by idioma desc, question`,
+        db()`
+          select question, min(lower(coalesce(section, ''))) like '%evaluation%' as avaliacao, bool_or(answer_value is not null) as numerica,
+                 count(distinct coalesce(submission_id, respondent_id))::int as respostas, string_agg(distinct programa, ', ') as programas
+          from rse_responses where question is not null and section is not null
+          group by 1 order by 1`,
+      ]);
+      const porChave = new Map<string, { question: string; chave: string; idioma: string }[]>();
+      for (const e of equivs as { question: string; chave: string; idioma: string }[]) porChave.set(e.chave, [...(porChave.get(e.chave) ?? []), e]);
+      return NextResponse.json({
+        metricas: (metricas as { chave: string }[]).map((m) => ({ ...m, membros: porChave.get(m.chave) ?? [] })),
+        perguntas,
+      });
+    }
     if (!programa) {
       const rows = (await db()`
         select programa from rse_responses where programa is not null
@@ -82,7 +100,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ programas: rows.map((r) => r.programa) });
     }
     const [config, perguntas] = await Promise.all([
-      db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
+      db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts, idioma from report_program_config where programa = ${programa}`,
       db()`
         select question, bool_or(answer_value is not null) as numerica, count(distinct coalesce(submission_id, respondent_id))::int as respostas
         from rse_responses where programa = ${programa} and lower(coalesce(section, '')) not like '%evaluation%' and question is not null
@@ -96,7 +114,11 @@ export async function GET(req: NextRequest) {
 
 /** programa = null → regra geral da Avaliação. */
 type Corpo =
-  | { acao: "config"; programa: string; titulo?: string; subtitulo?: string; locked?: boolean; skip_assessment_charts?: boolean }
+  | { acao: "config"; programa: string; titulo?: string; subtitulo?: string; subtitle_en?: string; idioma?: "pt" | "en" | null; locked?: boolean; skip_assessment_charts?: boolean }
+  | { acao: "metrica-guardar"; chave: string; chaveAntiga?: string; tipo: "numerica" | "aberta"; rotulo_pt?: string; rotulo_en?: string; titulo_pt?: string; titulo_en?: string; ordem?: number | null }
+  | { acao: "metrica-apagar"; chave: string }
+  | { acao: "equiv-add"; chave: string; question: string; idioma: "pt" | "en" }
+  | { acao: "equiv-del"; question: string }
   | { acao: "config-avaliacao"; soEscolhidas: boolean }
   | { acao: "texto"; programa: string | null; tipo: "assessment" | "evaluation"; question: string; mostrar: boolean }
   | { acao: "rotulo"; question: string; label: string | null; ordem: number | null }
@@ -110,10 +132,37 @@ export async function POST(req: NextRequest) {
   try {
     if (b.acao === "config") {
       await db()`
-        insert into report_program_config (programa, titulo, subtitulo, locked, skip_assessment_charts, updated_at)
-        values (${b.programa}, ${b.titulo?.trim() || null}, ${b.subtitulo?.trim() || null}, ${b.locked ?? false}, ${b.skip_assessment_charts ?? false}, now())
-        on conflict (programa) do update set titulo = excluded.titulo, subtitulo = excluded.subtitulo,
-          locked = excluded.locked, skip_assessment_charts = excluded.skip_assessment_charts, updated_at = now()`;
+        insert into report_program_config (programa, titulo, subtitulo, subtitle_en, idioma, locked, skip_assessment_charts, updated_at)
+        values (${b.programa}, ${b.titulo?.trim() || null}, ${b.subtitulo?.trim() || null}, ${b.subtitle_en?.trim() || null},
+                ${b.idioma === "pt" || b.idioma === "en" ? b.idioma : null}, ${b.locked ?? false}, ${b.skip_assessment_charts ?? false}, now())
+        on conflict (programa) do update set titulo = excluded.titulo, subtitulo = excluded.subtitulo, subtitle_en = excluded.subtitle_en,
+          idioma = excluded.idioma, locked = excluded.locked, skip_assessment_charts = excluded.skip_assessment_charts, updated_at = now()`;
+    } else if (b.acao === "metrica-guardar") {
+      // Equivalências (ADR 0004): a métrica. Mudar a chave arrasta os textos (on update cascade).
+      const chave = b.chave?.trim().toLowerCase().replace(/\s+/g, "_");
+      if (!chave) return NextResponse.json({ error: "chave obrigatória" }, { status: 400 });
+      const t = (v?: string) => v?.trim() || null;
+      if (b.chaveAntiga && b.chaveAntiga !== chave) {
+        await db()`update report_metricas set chave = ${chave}, tipo = ${b.tipo}, rotulo_pt = ${t(b.rotulo_pt)}, rotulo_en = ${t(b.rotulo_en)},
+          titulo_pt = ${t(b.titulo_pt)}, titulo_en = ${t(b.titulo_en)}, sort_order = ${b.ordem ?? null}, updated_at = now() where chave = ${b.chaveAntiga}`;
+      } else {
+        await db()`
+          insert into report_metricas (chave, tipo, rotulo_pt, rotulo_en, titulo_pt, titulo_en, sort_order)
+          values (${chave}, ${b.tipo}, ${t(b.rotulo_pt)}, ${t(b.rotulo_en)}, ${t(b.titulo_pt)}, ${t(b.titulo_en)}, ${b.ordem ?? null})
+          on conflict (chave) do update set tipo = excluded.tipo, rotulo_pt = excluded.rotulo_pt, rotulo_en = excluded.rotulo_en,
+            titulo_pt = excluded.titulo_pt, titulo_en = excluded.titulo_en, sort_order = excluded.sort_order, updated_at = now()`;
+      }
+    } else if (b.acao === "metrica-apagar") {
+      await db()`delete from report_metricas where chave = ${b.chave}`; // os textos saem com ela (cascade)
+    } else if (b.acao === "equiv-add" || b.acao === "equiv-del") {
+      // Um texto pertence a uma só métrica: comparação normalizada, como os rótulos.
+      const existentes = (await db()`select id, question from report_question_equivalences`) as { id: string; question: string }[];
+      for (const e of existentes.filter((x) => curadoriaKey(x.question) === curadoriaKey(b.question)))
+        await db()`delete from report_question_equivalences where id = ${e.id}`;
+      if (b.acao === "equiv-add") {
+        if (b.idioma !== "pt" && b.idioma !== "en") return NextResponse.json({ error: "idioma pt ou en" }, { status: 400 });
+        await db()`insert into report_question_equivalences (question, chave, idioma) values (${b.question}, ${b.chave}, ${b.idioma})`;
+      }
     } else if (b.acao === "config-avaliacao") {
       await db()`
         insert into rse_meta (key, value, updated_at) values ('avaliacao', ${JSON.stringify({ soEscolhidas: b.soEscolhidas })}::jsonb, now())

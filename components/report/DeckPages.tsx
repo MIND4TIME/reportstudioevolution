@@ -12,7 +12,8 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Keyb
 import DeckChart, { type DeckBar } from "./DeckChart";
 import type { Participante } from "@/lib/report";
 import type { TextoEditado } from "@/lib/report-edits";
-import { SECAO_BG, SECAO_CAPA, shortEvalHeader, participantColumns, mediaColuna, type Orientacao } from "@/lib/report-deck";
+import { SECAO_BG, SECAO_CAPA, TEXTOS_DECK, shortEvalHeader, participantColumns, mediaColuna, type Orientacao } from "@/lib/report-deck";
+import type { Idioma } from "@/lib/equivalencias";
 
 const LOGO_BRANCO = "/report/logo-branco.png";
 const LOGO_VERDE = "/report/logo-verde.png";
@@ -26,8 +27,15 @@ interface DeckEditState {
   /** Prefixo do data-page-id no DOM — só no relatório combinado (ids únicos entre blocos).
    * As chaves das edições (data-edit-key) ficam sem prefixo: são as do scope do programa. */
   prefixo?: string;
+  /** Idioma dos textos fixos do deck (cabeçalhos, tabela, "NÚMERO DE RESPOSTAS"…). Por omissão PT. */
+  idioma?: Idioma;
 }
 export const DeckEditContext = createContext<DeckEditState>({ textos: {}, editavel: true });
+
+/** Textos fixos do deck no idioma do relatório. */
+export function useTextosDeck() {
+  return TEXTOS_DECK[useContext(DeckEditContext).idioma ?? "pt"];
+}
 
 function useCampo<T extends TextoEditado>(key: string, def: T) {
   const { textos, editavel } = useContext(DeckEditContext);
@@ -109,6 +117,7 @@ export function HeroPage({ pageId, subtitulo, detalhe }: { pageId: string; subti
 
 export function BannerPage(props: { pageId: string; titulo: string; subtitulo: string; scope: string; trainers: string }) {
   const id = props.pageId;
+  const t = useTextosDeck();
   return (
     <Page pageId={id} kind="banner">
       <div className="banner">
@@ -119,10 +128,10 @@ export function BannerPage(props: { pageId: string; titulo: string; subtitulo: s
           <Campo k={`${id}:subtitle`} def={props.subtitulo} className="banner-subtitle" />
           <div className="banner-details">
             <div>
-              <strong>Scope Temporal:</strong> <Campo k={`${id}:scope`} def={props.scope} as="span" />
+              <strong>{t.scope}:</strong> <Campo k={`${id}:scope`} def={props.scope} as="span" />
             </div>
             <div>
-              <strong>Trainers:</strong> <Campo k={`${id}:trainers`} def={props.trainers} as="span" />
+              <strong>{t.trainers}:</strong> <Campo k={`${id}:trainers`} def={props.trainers} as="span" />
             </div>
           </div>
         </div>
@@ -167,6 +176,7 @@ export function ChartPage(props: {
   responseCount: number;
   onBarClick?: (question: string) => void;
 }) {
+  const t = useTextosDeck();
   return (
     <Page pageId={props.pageId} kind="chart">
       <PageHeader pageId={props.pageId} titulo={props.header} />
@@ -174,7 +184,7 @@ export function ChartPage(props: {
         <Campo k={`${props.pageId}:title`} def={props.titulo} className="chart-title" />
         <DeckChart data={props.bars} orientacao={props.orientacao} barWidth={props.barWidth} width={920} height={370} onBarClick={props.onBarClick} />
         <div className="chart-responses">
-          NÚMERO DE RESPOSTAS: <strong>{props.responseCount}</strong>
+          {t.respostas}: <strong>{props.responseCount}</strong>
         </div>
       </div>
     </Page>
@@ -186,37 +196,41 @@ export function ParticipantTablePage({
   turma,
   participantes,
   rotulos,
+  titulos = {},
 }: {
   pageId: string;
   turma: string;
   participantes: Participante[];
   rotulos: Record<string, string>;
+  /** Texto completo das perguntas juntadas ("≡chave" → texto), para o title e o cabeçalho sem rótulo. */
+  titulos?: Record<string, string>;
 }) {
+  const t = useTextosDeck();
   const colunas = participantColumns(participantes);
   const medias = participantes.map((p) => p.media).filter((m): m is number => m !== null);
   const mediaGlobal = medias.length ? (medias.reduce((a, b) => a + b, 0) / medias.length).toFixed(1) : "—";
   return (
     <Page pageId={pageId} kind="participantes">
-      <PageHeader pageId={pageId} titulo="Avaliação" />
+      <PageHeader pageId={pageId} titulo={t.secao.evaluation} />
       <div className="content">
         <div className="eval-table-wrap">
-          <Campo k={`${pageId}:title`} def={`Avaliações Individuais${turma ? ` — ${turma}` : ""}`} className="eval-table-title" />
+          <Campo k={`${pageId}:title`} def={`${t.individuais}${turma ? ` — ${turma}` : ""}`} className="eval-table-title" />
           <table className="eval-table">
             <thead>
               <tr>
-                <th className="participant">Participante</th>
+                <th className="participant">{t.participante}</th>
                 {colunas.map((q) => (
-                  <th key={q} title={q}>
-                    {shortEvalHeader(q, rotulos[q])}
+                  <th key={q} title={titulos[q] ?? q}>
+                    {shortEvalHeader(titulos[q] ?? q, rotulos[q])}
                   </th>
                 ))}
-                <th className="avg-col">Média</th>
+                <th className="avg-col">{t.media}</th>
               </tr>
             </thead>
             <tbody>
               {participantes.map((p) => (
                 <tr key={p.submissionId}>
-                  <td className="participant">{p.nome}</td>
+                  <td className="participant">{p.semNome ? p.nome.replace(/^Participante/, t.participante) : p.nome}</td>
                   {colunas.map((q) => {
                     const v = p.respostas.find((r) => r.question === q)?.value;
                     return <td key={q}>{v ?? "—"}</td>;
@@ -227,7 +241,7 @@ export function ParticipantTablePage({
             </tbody>
             <tfoot>
               <tr>
-                <td className="participant">Média da turma</td>
+                <td className="participant">{t.mediaTurma}</td>
                 {colunas.map((q) => (
                   <td key={q}>{mediaColuna(participantes, q)?.toFixed(1) ?? "—"}</td>
                 ))}
@@ -256,12 +270,13 @@ export function TextPage({ pageId, header, titulo, answers }: { pageId: string; 
 }
 
 export function SummaryPage({ pageId, header, question }: { pageId: string; header: string; question: string }) {
+  const t = useTextosDeck();
   return (
     <Page pageId={pageId} kind="texto" className="text-page">
       <PageHeader pageId={pageId} titulo={header} />
       <div className="content text-content">
         <div className="text-question">
-          <Campo k={`${pageId}:title`} def={`${question} (RESUMO)`} className="text-question-title" />
+          <Campo k={`${pageId}:title`} def={`${question} (${t.resumo})`} className="text-question-title" />
           <ListaEditavel k={`${pageId}:answers`} def={[]} />
         </div>
       </div>

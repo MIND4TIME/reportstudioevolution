@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BRAND } from "@/lib/brand";
 import DefinicoesTabs from "@/components/DefinicoesTabs";
+import Equivalencias from "@/components/Equivalencias";
 
 interface Pergunta {
   tipo: "assessment" | "evaluation";
@@ -34,16 +35,18 @@ interface FormAvaliacao {
 interface ConfigPrograma {
   titulo: string | null;
   subtitulo: string | null;
+  subtitle_en: string | null;
+  idioma: "pt" | "en" | null;
   locked: boolean;
   skip_assessment_charts: boolean;
 }
 
-type Separador = "avaliacao" | "assessment" | "formadores" | "passwords";
+type Separador = "avaliacao" | "assessment" | "equivalencias" | "formadores" | "passwords";
 
 const post = (body: object) =>
   fetch("/api/curadoria/relatorio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
 
-const CONFIG_VAZIA: ConfigPrograma = { titulo: "", subtitulo: "", locked: false, skip_assessment_charts: false };
+const CONFIG_VAZIA: ConfigPrograma = { titulo: "", subtitulo: "", subtitle_en: "", idioma: null, locked: false, skip_assessment_charts: false };
 
 export default function DefinicoesPage() {
   const [separador, setSeparador] = useState<Separador>("avaliacao");
@@ -83,7 +86,7 @@ export default function DefinicoesPage() {
   // /definicoes?sep=formadores — vindo da Curadoria, abre no separador certo.
   useEffect(() => {
     const sep = new URLSearchParams(window.location.search).get("sep");
-    if (sep === "assessment" || sep === "formadores" || sep === "passwords") mudarSeparador(sep);
+    if (sep === "assessment" || sep === "equivalencias" || sep === "formadores" || sep === "passwords") mudarSeparador(sep);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -149,6 +152,8 @@ export default function DefinicoesPage() {
 
         {separador === "passwords" ? (
           <Passwords />
+        ) : separador === "equivalencias" ? (
+          <Equivalencias onAviso={setAviso} />
         ) : separador === "formadores" ? (
           <ListaFormadores onAviso={setAviso} />
         ) : separador === "avaliacao" ? (
@@ -194,6 +199,18 @@ export default function DefinicoesPage() {
                   <label className="text-xs text-gray-500">
                     Subtítulo
                     <input className={input} value={config.subtitulo ?? ""} onChange={(e) => setConfig({ ...config, subtitulo: e.target.value })} />
+                  </label>
+                  <label className="text-xs text-gray-500">
+                    Subtítulo em inglês (relatório em EN)
+                    <input className={input} value={config.subtitle_en ?? ""} onChange={(e) => setConfig({ ...config, subtitle_en: e.target.value })} />
+                  </label>
+                  <label className="text-xs text-gray-500">
+                    Idioma do relatório (cada relatório pode mudar)
+                    <select className={input} value={config.idioma ?? ""} onChange={(e) => setConfig({ ...config, idioma: (e.target.value || null) as ConfigPrograma["idioma"] })}>
+                      <option value="">Automático (cabeçalhos em PT)</option>
+                      <option value="pt">Português</option>
+                      <option value="en">English</option>
+                    </select>
                   </label>
                 </div>
                 <label className="flex items-center gap-2 text-sm text-gray-700">

@@ -6,11 +6,12 @@
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 
-export type SeparadorDefinicoes = "avaliacao" | "assessment" | "formadores" | "curadoria" | "qualis" | "passwords";
+export type SeparadorDefinicoes = "avaliacao" | "assessment" | "equivalencias" | "formadores" | "curadoria" | "qualis" | "passwords";
 
 const ITENS: [SeparadorDefinicoes, string][] = [
   ["avaliacao", "Avaliação — geral"],
   ["assessment", "Assessment — por programa"],
+  ["equivalencias", "Equivalências PT/EN"],
   ["formadores", "Formadores"],
   ["curadoria", "Curadoria"],
   ["qualis", "QUALIS"],

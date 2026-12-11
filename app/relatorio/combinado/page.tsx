@@ -154,6 +154,8 @@ function CombinadoConteudo() {
   const todosCarregados = blocos.length > 0 && blocos.every((_, i) => estados[i]?.data || estados[i]?.erro);
   const respostas = blocos.reduce((n, _, i) => n + (estados[i]?.data?.responseCountGlobal ?? 0), 0);
   const nTurmas = blocos.reduce((n, _, i) => n + (estados[i]?.data?.turmas.length ?? 0), 0);
+  // Capa/fim gerais: em inglês só se todos os programas estiverem em inglês (ADR 0004).
+  const idiomaGeral = blocos.length > 0 && blocos.every((_, i) => estados[i]?.idioma === "en") ? "en" : "pt";
   const aGuardar = aGuardarGeral || blocos.some((_, i) => estados[i]?.aGuardar);
 
   const alternarOriginal = useCallback(() => {
@@ -259,10 +261,10 @@ function CombinadoConteudo() {
       </header>
 
       <div ref={deckRef} className="rs-deck relative flex flex-col items-center gap-6 pb-16">
-        <DeckEditContext.Provider value={{ textos: textosVistos, editavel: !original }}>
+        <DeckEditContext.Provider value={{ textos: textosVistos, editavel: !original, idioma: idiomaGeral }}>
           {geralPronto && !apagadasVistas.has("hero") && (
             <PageRow key={`hero-${modo}`} toolbar={<Btn tone="danger" onClick={() => setConfirmarApagar("hero")}>Apagar</Btn>}>
-              <HeroPage pageId="hero" subtitulo={scopeTemporal(turmasInfoTodas)} detalhe={`${sigla} — ${blocos.map((b) => b.programa).join(" · ")}`} />
+              <HeroPage pageId="hero" subtitulo={scopeTemporal(turmasInfoTodas, idiomaGeral)} detalhe={`${sigla} — ${blocos.map((b) => b.programa).join(" · ")}`} />
             </PageRow>
           )}
         </DeckEditContext.Provider>
@@ -280,7 +282,7 @@ function CombinadoConteudo() {
           />
         ))}
 
-        <DeckEditContext.Provider value={{ textos: textosVistos, editavel: !original }}>
+        <DeckEditContext.Provider value={{ textos: textosVistos, editavel: !original, idioma: idiomaGeral }}>
           {geralPronto && !apagadasVistas.has("end") && (
             <PageRow key={`end-${modo}`} toolbar={<Btn tone="danger" onClick={() => setConfirmarApagar("end")}>Apagar</Btn>}>
               <EndPage pageId="end" />

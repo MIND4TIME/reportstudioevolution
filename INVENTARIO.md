@@ -53,8 +53,10 @@ Segredos guardados **na base** (Neon), não em env: `report_passwords` (hash PBK
 | 010_regras_client | `rse_regras_client` |
 | 011_passwords | `report_passwords` |
 | 012_espelho_tally | `rse_responses_removidas` (linhas retiradas pelo espelho 1:1 com o Tally, em jsonb; marca as do pull como `origem = 'tally_api'`) |
+| 015_equivalencias | `report_metricas` (chave, rótulo/título PT+EN, ordem), `report_question_equivalences` (texto → chave + idioma); `report_program_config.idioma` (ADR 0004) |
 
 Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` (só se vazias).
+Seed das equivalências: `db/seed/equivalencias-2026-12-11.sql` (10 métricas, 34 textos; idempotente).
 
 ## 4. Componentes e libs (o que reutilizar)
 
@@ -70,6 +72,8 @@ Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` 
 | Export PDF/PPTX | `lib/export.ts`: `exportDeckPdf`, `exportDeckPptx` |
 | Edições versionadas | `lib/report-edits.ts` + rota `api/report/edits` |
 | Curadoria (rótulos, ordem, perguntas abertas) | `lib/report-curadoria.ts`; config avaliação geral `lib/avaliacao-config.ts` |
+| Perguntas equivalentes PT/EN (juntar numa métrica `≡chave`) | `lib/equivalencias.ts`: `aplicarEquivalencias`; UI `components/Equivalencias.tsx` (Definições → Equivalências PT/EN) |
+| Textos fixos do deck por idioma (PT/EN) | `TEXTOS_DECK` em `lib/report-deck.ts`; `useTextosDeck()` + `idioma` no `DeckEditContext` |
 | Formadores sigla ↔ nome | `lib/formadores.ts`: `paraSigla`, `paraNomeCompleto` |
 | Sessão / passwords | `lib/sessao.ts` (cookie HMAC 30 d), `lib/passwords.ts`, `lib/entrar.ts`, `proxy.ts` |
 | Arquivo | `lib/arquivo.ts` |

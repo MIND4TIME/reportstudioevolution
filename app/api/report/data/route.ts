@@ -21,6 +21,7 @@ import {
   type QuestionLabel,
   type TextQuestion,
 } from "@/lib/report-curadoria";
+import { aplicarEquivalencias, type Equivalencia, type Idioma, type Metrica } from "@/lib/equivalencias";
 
 // Payload já agregado (médias, não a tabela crua) — decisão do 04: preferir agregação no
 // servidor. sigla+programa obrigatórios; turma opcional (repete várias vezes na query para
@@ -40,7 +41,7 @@ export async function GET(req: NextRequest) {
   try {
     const filtroTurma = turmas.length > 0;
     const raw = (await db()`
-      select submission_id, respondent_id, turma, section, question, answer_value, answer_text, tally_form_id
+      select submission_id, respondent_id, submitted_at, turma, section, question, answer_value, answer_text, tally_form_id
       from rse_responses
       where sigla = ${sigla} and programa = ${programa}
         and (${!filtroTurma} or turma = any(${turmas}))
@@ -48,9 +49,10 @@ export async function GET(req: NextRequest) {
       -- as linhas chegam. Antes dependia da ordem física da tabela (não garantida pelo Postgres).
       order by submitted_at nulls last, submission_id, question
     `) as Record<string, unknown>[];
-    const rows: RespostaRow[] = raw.map((r) => ({
+    const rowsOriginais: RespostaRow[] = raw.map((r) => ({
       submissionId: r.submission_id as string | null,
       respondentId: r.respondent_id as string | null,
+      submittedAt: r.submitted_at == null ? null : String(r.submitted_at),
       turma: r.turma as string | null,
       section: r.section as string | null,
       question: r.question as string,
@@ -58,6 +60,15 @@ export async function GET(req: NextRequest) {
       answerValue: r.answer_value == null ? null : Number(r.answer_value),
       answerText: r.answer_text as string | null,
     }));
+
+    // Perguntas equivalentes (ADR 0004): textos da mesma métrica (PT/EN, variantes) juntam-se numa
+    // só pergunta "≡chave" quando o relatório tem ≥2 deles. Tudo o que vem a seguir já vê as juntas.
+    const [metricaRows, equivRows] = await Promise.all([
+      db()`select chave, tipo, rotulo_pt, rotulo_en, titulo_pt, titulo_en, sort_order from report_metricas`,
+      db()`select question, chave, idioma from report_question_equivalences`,
+    ]);
+    const eq = aplicarEquivalencias(rowsOriginais, metricaRows as Metrica[], equivRows as Equivalencia[]);
+    const rows = eq.rows;
 
     // Perguntas deste relatório agrupadas por secção e formulário — para o botão "Perguntas" do
     // relatório (escolher o que aparece). A migração e as Sheets juntam-se como "Histórico".
@@ -72,7 +83,8 @@ export async function GET(req: NextRequest) {
       const form = fid === "migrado-05" || fid.startsWith("sheet:") ? "Histórico (antes de set.26)" : (nomesForms.get(fid) ?? fid);
       const k = `${sec}|${form}`;
       const g = formularios.get(k) ?? { sec, form, perguntas: new Map<string, boolean>() };
-      g.perguntas.set(r.question as string, (g.perguntas.get(r.question as string) ?? false) || r.answer_value != null);
+      const q = eq.mapear(r.question as string);
+      g.perguntas.set(q, (g.perguntas.get(q) ?? false) || r.answer_value != null);
       formularios.set(k, g);
     }
 
@@ -81,7 +93,7 @@ export async function GET(req: NextRequest) {
     // Definições (report_*, base própria). AVALIAÇÃO = regras gerais (programa null, rse_meta.avaliacao);
     // ASSESSMENT = regras do programa (report_program_config, programa = X).
     const [configRows, labelRows, textRows, hiddenRows, configAvaliacao] = await Promise.all([
-      db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts from report_program_config where programa = ${programa}`,
+      db()`select programa, titulo, subtitulo, subtitle_en, locked, skip_assessment_charts, idioma from report_program_config where programa = ${programa}`,
       db()`select question, label, sort_order from report_question_labels`,
       db()`select tipo, programa, question from report_text_questions where programa = ${programa} or programa is null`,
       db()`select programa, question from report_hidden_questions where programa = ${programa} or programa is null`,
@@ -94,10 +106,12 @@ export async function GET(req: NextRequest) {
     const ocultasPorSecao = { assessment: ocultasDe(false), evaluation: ocultasDe(true) };
     const config = (configRows as ProgramConfig[])[0] ?? null;
     const labels = buildLabelMap(labelRows as QuestionLabel[]);
+    const labelsEq = eq.labelMap(labels);
     const locked = config?.locked ?? false;
     const avg = (rs: RespostaRow[], sec: "assessment" | "evaluation") =>
-      ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labels).map((a) =>
-        ocultasPorSecao[sec].has(curadoriaKey(a.question)) ? { ...a, oculta: true } : a,
+      // Juntada: só fica escondida se todos os textos por trás dela estiverem escondidos.
+      ordenarPorCuradoria(computeAverages(rs), (a) => a.question, labelsEq).map((a) =>
+        eq.membrosDe(a.question).every((m) => ocultasPorSecao[sec].has(curadoriaKey(m))) ? { ...a, oculta: true } : a,
       );
 
     function buildSection(name: "assessment" | "evaluation") {
@@ -111,7 +125,7 @@ export async function GET(req: NextRequest) {
       const soEscolhidas = name === "evaluation" ? configAvaliacao.soEscolhidas : locked;
       const todas = collectTextAnswers(secRows);
       const curadas = textQuestionKeys(textRows as TextQuestion[], name, programa!);
-      const perguntasAbertas = soEscolhidas ? todas.filter((p) => curadas.has(curadoriaKey(p.question))) : todas;
+      const perguntasAbertas = soEscolhidas ? todas.filter((p) => eq.membrosDe(p.question).some((m) => curadas.has(curadoriaKey(m)))) : todas;
       return {
         global: { averages: avg(secRows, name), responseCount: countSubmissions(secRows) },
         // Como no antigo: 1 gráfico por turma sempre; o Global só aparece com >1 turma (decide a UI).
@@ -122,11 +136,20 @@ export async function GET(req: NextRequest) {
       };
     }
 
-    const rotulos: Record<string, string> = {};
-    for (const q of new Set(rows.map((r) => r.question))) {
-      const l = labels.get(q)?.label;
-      if (l) rotulos[q] = l;
-    }
+    // Rótulos curtos e textos completos: automático (idioma null — o de sempre; juntadas no idioma
+    // da maioria das respostas) e por idioma escolhido (PT/EN no relatório ou no programa).
+    type Textos = { rotulos: Record<string, string>; titulos: Record<string, string> };
+    const textosEm = (idioma: Idioma | null): Textos => {
+      const t: Textos = { rotulos: {}, titulos: {} };
+      for (const q of new Set(rows.map((r) => r.question))) {
+        const l = eq.rotulo(q, idioma, labels);
+        if (l) t.rotulos[q] = l;
+        const ti = eq.titulo(q, idioma);
+        if (ti) t.titulos[q] = ti;
+      }
+      return t;
+    };
+    const auto = textosEm(null);
 
     const evaluationRows = rows.filter((r) => isSection(r.section, "evaluation"));
     const participantesPorTurma = [...groupByTurma(evaluationRows)].map(([turma, tRows]) => {
@@ -179,7 +202,12 @@ export async function GET(req: NextRequest) {
         subtitulo: config?.subtitulo?.trim() || null,
         locked,
         skipAssessmentCharts: config?.skip_assessment_charts ?? false,
-        rotulos,
+        subtituloEn: config?.subtitle_en?.trim() || null,
+        /** Idioma por defeito do programa (null = automático: cabeçalhos PT). */
+        idioma: config?.idioma ?? null,
+        rotulos: auto.rotulos,
+        titulos: auto.titulos,
+        porIdioma: { pt: textosEm("pt"), en: textosEm("en") },
       },
     });
   } catch (e: unknown) {
