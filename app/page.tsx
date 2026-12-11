@@ -176,6 +176,9 @@ export default function Home() {
   // Por programa: períodos escolhidos e turmas desmarcadas à mão (dentro desses períodos).
   const [periodosSel, setPeriodosSel] = useState<Record<string, string[]>>({});
   const [turmasOff, setTurmasOff] = useState<Record<string, string[]>>({});
+  // Programas escolhidos em acordeão: um aberto de cada vez (o último escolhido abre sozinho);
+  // fechados mostram só um resumo — com muitas turmas, vêem-se todos os programas sem scroll.
+  const [programaAberto, setProgramaAberto] = useState<string | null>(null);
   const [confirmar, setConfirmar] = useState<AlvoArquivo | null>(null);
   const [verArquivados, setVerArquivados] = useState(false);
 
@@ -223,6 +226,7 @@ export default function Home() {
   const toggle = (lista: string[], v: string) => (lista.includes(v) ? lista.filter((x) => x !== v) : [...lista, v]);
 
   function limparTudo() {
+    setProgramaAberto(null);
     setProgramasSel([]);
     setPeriodosSel({});
     setTurmasOff({});
@@ -235,12 +239,17 @@ export default function Home() {
 
   function removerPrograma(p: string) {
     setProgramasSel((ps) => ps.filter((x) => x !== p));
+    setProgramaAberto((a) => (a === p ? null : a));
     setPeriodosSel((o) => semChave(o, p));
     setTurmasOff((o) => semChave(o, p));
   }
 
   // Nada pré-selecionado: ao escolher um programa, os períodos e as turmas começam vazios.
-  const togglePrograma = (p: string) => (programasSel.includes(p) ? removerPrograma(p) : setProgramasSel((ps) => [...ps, p]));
+  const togglePrograma = (p: string) => {
+    if (programasSel.includes(p)) return removerPrograma(p);
+    setProgramasSel((ps) => [...ps, p]);
+    setProgramaAberto(p);
+  };
   const selecionarTodosProgramas = () => (todosProgramas ? limparTudo() : setProgramasSel(programasDisponiveis));
 
   const setPeriodosDe = (p: string, lista: string[]) => setPeriodosSel((o) => ({ ...o, [p]: lista }));
@@ -448,12 +457,37 @@ export default function Home() {
               const off = turmasOff[p] ?? [];
               const todosPeriodos = disponiveis.length > 0 && periodos.length === disponiveis.length;
               const todasTurmas = turmas.length > 0 && on.length === turmas.length;
+              const aberto = programaAberto === p;
               return (
-                <section key={p} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+                <section key={p} className={`bg-white rounded-2xl border p-5 space-y-4 ${aberto ? "border-gray-300 shadow-sm" : "border-gray-200"}`}>
                   <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-base font-semibold" style={{ color: BRAND.charcoal }}>
-                      {p} <span className="text-gray-400 font-normal text-sm tabular-nums">{on.length} turma{on.length === 1 ? "" : "s"} selecionada{on.length === 1 ? "" : "s"}</span>
-                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setProgramaAberto(aberto ? null : p)}
+                      aria-expanded={aberto}
+                      className="min-w-0 flex-1 flex items-center gap-2.5 text-left"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2.4}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className={`w-4 h-4 shrink-0 text-gray-400 transition-transform ${aberto ? "rotate-90" : ""}`}
+                        aria-hidden
+                      >
+                        <path d="M9 6l6 6-6 6" />
+                      </svg>
+                      <h2 className="text-base font-semibold" style={{ color: BRAND.charcoal }}>
+                        {p} <span className="text-gray-400 font-normal text-sm tabular-nums">{on.length} turma{on.length === 1 ? "" : "s"} selecionada{on.length === 1 ? "" : "s"}</span>
+                      </h2>
+                      {!aberto && (
+                        <span className={`text-xs truncate ${periodos.length === 0 ? "text-amber-600" : "text-gray-500"}`}>
+                          {periodos.length === 0 ? "· falta escolher os períodos" : `· ${periodos.join(", ")}`}
+                        </span>
+                      )}
+                    </button>
                     <button
                       onClick={() => router.push(urlRelatorio(p))}
                       disabled={on.length === 0}
@@ -464,6 +498,7 @@ export default function Home() {
                     </button>
                   </div>
 
+                  {aberto && (
                   <div className="grid gap-4 md:grid-cols-3 items-start">
                     <Passo
                       n={3}
@@ -530,6 +565,7 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
+                  )}
                 </section>
               );
             })}

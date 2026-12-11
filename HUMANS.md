@@ -17,6 +17,7 @@
 
 > Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
 
+- **2026-12-11** — Respostas do histórico sem ID de submissão corrigidas: 710 linhas (190 envios, ex.: as 14 avaliações da CTW CIO T8 set. 26) não contavam no nº de respostas nem na tabela individual. ID recuperado do Tally (ou da parte da submissão que já estava na base). No ecrã inicial, cada programa escolhido passa a abrir e fechar, para se verem todos sem scroll.
 - **2026-12-11** — Relatório combinado: com 2+ programas do mesmo cliente escolhidos, o seletor oferece "Ver relatório combinado" — um só relatório (capa geral, um bloco por programa — no ecrã em secções que abrem e fecham —, uma página final) e um só PDF/PPTX. "Ver N relatórios em separado" continua. Editar um bloco no combinado é o mesmo que editar o relatório individual desse programa (ADR 0003).
 - **2026-12-09** — Resource Guru removido da app: ligação OAuth, sugestão de formador no relatório e no QUALIS, e as variáveis `RESOURCE_GURU_*`. As sugestões de "quem deu?" no QUALIS ficam só pelas perguntas e pelo relatório. As tabelas `rg_tokens` e `rg_recursos_apagados` ficam no Neon, sem uso.
 - **2026-11-30** — Código de produção juntado ao `main` (incluindo o seletor de vários programas e períodos, que já estava em produção) e repo privado no GitHub ligado à Vercel: o deploy passa a ser por push para `main`.
