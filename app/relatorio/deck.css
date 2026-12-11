@@ -20,6 +20,7 @@
 .rs-deck .hero-content { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -30%); z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; color: #fff; }
 .rs-deck .hero-content h1 { font-size: 2.8rem; margin: 0; font-weight: 700; letter-spacing: 0.02em; }
 .rs-deck .hero-content h1.section { font-size: 2.5rem; letter-spacing: 0.05em; white-space: nowrap; }
+.rs-deck .hero-content .detail { font-size: 1.35rem; margin-top: 14px; font-weight: 500; letter-spacing: 0.03em; white-space: nowrap; } /* só no combinado */
 .rs-deck .hero-content .subtitle { font-size: 1.2rem; margin-top: 10px; opacity: 0.9; }
 .rs-deck .site-footer-link { position: absolute; bottom: 30px; left: 0; width: 100%; text-align: center; font-size: 1.2rem; color: #fff; opacity: 0.85; z-index: 2; }
 .rs-deck .end-hero { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 2; }

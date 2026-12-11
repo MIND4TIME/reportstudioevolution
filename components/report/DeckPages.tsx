@@ -23,6 +23,9 @@ const TEXT_BOX_MAX_HEIGHT = 360;
 interface DeckEditState {
   textos: Record<string, TextoEditado>;
   editavel: boolean;
+  /** Prefixo do data-page-id no DOM — só no relatório combinado (ids únicos entre blocos).
+   * As chaves das edições (data-edit-key) ficam sem prefixo: são as do scope do programa. */
+  prefixo?: string;
 }
 export const DeckEditContext = createContext<DeckEditState>({ textos: {}, editavel: true });
 
@@ -78,14 +81,16 @@ function PageHeader({ pageId, titulo }: { pageId: string; titulo: string }) {
 }
 
 function Page({ pageId, kind, children, className }: { pageId: string; kind: string; children: ReactNode; className?: string }) {
+  const { prefixo } = useContext(DeckEditContext);
   return (
-    <div className={`page ${className ?? ""}`} data-page-id={pageId} data-kind={kind}>
+    <div className={`page ${className ?? ""}`} data-page-id={`${prefixo ?? ""}${pageId}`} data-kind={kind}>
       {children}
     </div>
   );
 }
 
-export function HeroPage({ pageId, subtitulo }: { pageId: string; subtitulo: string }) {
+/** detalhe: linha extra só na capa geral do relatório combinado (cliente + programas). */
+export function HeroPage({ pageId, subtitulo, detalhe }: { pageId: string; subtitulo: string; detalhe?: string }) {
   return (
     <Page pageId={pageId} kind="hero" className="hero">
       <img className="bg" src={HOURGLASS} alt="" />
@@ -93,6 +98,7 @@ export function HeroPage({ pageId, subtitulo }: { pageId: string; subtitulo: str
         <img className="report-logo-top" src={LOGO_BRANCO} alt="" />
         <div className="hero-content">
           <Campo k={`${pageId}:title`} def="TRAINING REPORT" as="h1" />
+          {detalhe !== undefined && <Campo k={`${pageId}:detail`} def={detalhe} className="detail" />}
           <Campo k={`${pageId}:subtitle`} def={subtitulo} className="subtitle" />
         </div>
         <div className="site-footer-link">www.mind4time.com</div>

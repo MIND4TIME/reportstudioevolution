@@ -226,10 +226,14 @@ async function slideHero(slide: PptxGenJS.Slide, pg: HTMLElement) {
   const sub = txt(pg, ".hero-content .subtitle");
   const rodape = txt(pg, ".site-footer-link");
   if (titulo) slide.addText(titulo, { x: 0.6, y: 2.15, w: 8.8, h: 0.7, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 39, bold: true });
-  if (sub) slide.addText(sub, { x: 1.2, y: 2.95, w: 7.6, h: 0.32, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 17 });
+  // Linha "cliente — programas": só na capa geral do relatório combinado (ADR 0003).
+  const detalhe = txt(pg, ".hero-content .detail");
+  if (detalhe) slide.addText(detalhe, { x: 0.6, y: 2.9, w: 8.8, h: 0.36, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 20, bold: true });
+  if (sub) slide.addText(sub, { x: 1.2, y: detalhe ? 3.35 : 2.95, w: 7.6, h: 0.32, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 17 });
   if (rodape) slide.addText(rodape, { x: 1.5, y: 5.15, w: 7, h: 0.22, align: "center", color: "FFFFFF", fontFace: PPT_FONT, fontSize: 11 });
 }
 
+/** chartOf recebe o data-page-id tal como está no DOM (no combinado, com o prefixo do bloco). */
 export async function exportDeckPptx(deck: HTMLElement, chartOf: (pageId: string) => ChartExport | undefined, fileName: string) {
   const pptx = new PptxGenJS();
   pptx.defineLayout({ name: "REPORT_16_9", width: 10, height: 5.625 });

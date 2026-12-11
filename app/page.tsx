@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { useRouter } from "next/navigation";
 import Modal from "@/components/Modal";
 import { BRAND } from "@/lib/brand";
+import { urlCombinado } from "@/lib/combinado";
 
 interface ScopeItem {
   sigla: string;
@@ -252,6 +253,19 @@ export default function Home() {
     // Todas as turmas do programa = sem filtro na URL (mesmo scope das edições gravadas "de tudo").
     if (on.length !== todasDoPrograma) on.forEach((t) => params.append("turma", t.turma));
     return `/relatorio?${params.toString()}`;
+  }
+
+  /** Relatório combinado (ADR 0003): todos os programas prontos num só deck, pela ordem da coluna
+   * Programa. Todas as turmas de um programa = "p=PROG", como o individual sem turma=. */
+  function verCombinado() {
+    if (!sigla || prontos.length < 2) return;
+    const blocos = programasDisponiveis
+      .filter((p) => prontos.includes(p))
+      .map((p) => {
+        const on = turmasOnDe(p);
+        return { programa: p, turmas: on.length === nTurmasPrograma(p) ? [] : on.map((t) => t.turma) };
+      });
+    router.push(urlCombinado(sigla, blocos));
   }
 
   // Um relatório por programa: com vários, cada um abre no seu separador.
@@ -547,17 +561,38 @@ export default function Home() {
                 <span className="text-gray-400">Nenhuma seleção</span>
               )}
             </div>
-            <button
-              onClick={verRelatorios}
-              disabled={!pronto}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-sm font-semibold transition hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              style={{ background: BRAND.teal, boxShadow: pronto ? `0 6px 16px -6px ${BRAND.teal}` : undefined }}
-            >
-              {prontos.length > 1 ? `Ver ${prontos.length} relatórios` : "Ver relatório"}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden>
-                <path d="M5 12h14M13 6l6 6-6 6" />
-              </svg>
-            </button>
+            {prontos.length > 1 ? (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={verRelatorios}
+                  className="px-4 py-2.5 rounded-full border border-gray-200 bg-white text-sm font-medium text-gray-600 hover:bg-gray-50 transition"
+                >
+                  Ver {prontos.length} relatórios em separado
+                </button>
+                <button
+                  onClick={verCombinado}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-sm font-semibold transition hover:brightness-110"
+                  style={{ background: BRAND.teal, boxShadow: `0 6px 16px -6px ${BRAND.teal}` }}
+                >
+                  Ver relatório combinado
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden>
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={verRelatorios}
+                disabled={!pronto}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-sm font-semibold transition hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                style={{ background: BRAND.teal, boxShadow: pronto ? `0 6px 16px -6px ${BRAND.teal}` : undefined }}
+              >
+                Ver relatório
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden>
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
       )}

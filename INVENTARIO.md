@@ -66,6 +66,7 @@ Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` 
 | Identificador `?client=` | `lib/parse-identifier.ts`: `parseIdentifier`, `proporIdentificador`, `isUnresolved` |
 | Cálculos do relatório | `lib/report.ts`: `computeAverages`, `buildParticipantTable`, `collectTextAnswers`… |
 | Páginas do deck 16:9 | `components/report/DeckPages.tsx` (Hero, Banner, CapaSecao, Chart, ParticipantTable, Text, Summary, End); barras `DeckChart.tsx`; helpers `lib/report-deck.ts` |
+| Deck de um programa (individual e bloco do combinado) | `components/report/ProgramaDeck.tsx`; URL/scope do combinado `lib/combinado.ts` |
 | Export PDF/PPTX | `lib/export.ts`: `exportDeckPdf`, `exportDeckPptx` |
 | Edições versionadas | `lib/report-edits.ts` + rota `api/report/edits` |
 | Curadoria (rótulos, ordem, perguntas abertas) | `lib/report-curadoria.ts`; config avaliação geral `lib/avaliacao-config.ts` |
@@ -77,7 +78,7 @@ Seed: `db/seed/curadoria-2026-11-02.json` → `node scripts/seed-curadoria.mjs` 
 
 ## 5. Páginas e rotas API
 
-Páginas: `/` seletor · `/relatorio` · `/curadoria` · `/definicoes` (= `/curadoria/relatorio`) ·
+Páginas: `/` seletor · `/relatorio` · `/relatorio/combinado` (vários programas, `?sigla&p=PROG:TURMA|PROG`, ADR 0003) · `/curadoria` · `/definicoes` (= `/curadoria/relatorio`) ·
 `/entrar` · `/entrar-definicoes`.
 
 API (`app/api/…`): `report/{data,scope,edits,archive,formador}` ·

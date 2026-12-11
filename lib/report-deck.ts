@@ -73,6 +73,12 @@ export function nomeFicheiro(turmas: TurmaInfoLite[], ext: "pdf" | "pptx"): stri
   return `MIND4TIME Training Report ${sufixo}.${ext}`;
 }
 
+/** Relatório combinado: "MIND4TIME Training Report CTW combinado novembro.26.pdf" — mês do fim do
+ * scope de todas as turmas de todos os programas. */
+export function nomeFicheiroCombinado(sigla: string, turmas: TurmaInfoLite[], ext: "pdf" | "pptx"): string {
+  return nomeFicheiro(turmas, ext).replace("Training Report ", `Training Report ${sigla} combinado `);
+}
+
 /** Cabeçalho curto da coluna da tabela individual: rótulo curado, senão o número da pergunta
  * ("01. Organização…" → "01"), senão os primeiros 12 caracteres — como o antigo. */
 export function shortEvalHeader(question: string, label?: string): string {
