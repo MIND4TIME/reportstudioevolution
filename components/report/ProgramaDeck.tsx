@@ -244,6 +244,10 @@ export interface ProgramaDeckBloco {
   prefixo: string;
   modo: "editado" | "original";
   onEstado?: (e: ProgramaDeckEstado) => void;
+  /** Secção colapsável: fechado = só a barra do programa. As páginas continuam montadas (com
+   * layout, para a paginação medir bem); o combinado abre tudo antes de exportar. */
+  aberto: boolean;
+  onAlternar: () => void;
 }
 
 export default function ProgramaDeck(props: {
@@ -732,7 +736,20 @@ export default function ProgramaDeck(props: {
       {bloco ? (
         // Barra do bloco no combinado (fora das .page — não vai para o export).
         <div className="w-[960px] mr-[156px] flex items-center justify-between gap-3 flex-wrap rounded-lg bg-white/95 px-3 py-2 text-xs">
-          <div className="min-w-0">
+          <button type="button" onClick={bloco.onAlternar} aria-expanded={bloco.aberto} className="min-w-0 text-left flex-1 flex items-start gap-2">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`w-4 h-4 mt-0.5 shrink-0 text-gray-500 transition-transform ${bloco.aberto ? "rotate-90" : ""}`}
+              aria-hidden
+            >
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+            <span className="min-w-0">
             <span className="font-bold text-sm" style={{ color: BRAND.teal }}>
               {data.programa}
             </span>
@@ -746,7 +763,8 @@ export default function ProgramaDeck(props: {
                 {aviso}
               </span>
             )}
-          </div>
+            </span>
+          </button>
           <div className="flex gap-2 items-center">
             <span className="text-gray-400">{estadoGravacao}</span>
             {!original && (
@@ -831,7 +849,14 @@ export default function ProgramaDeck(props: {
         <div
           key={modo}
           ref={deckRef}
-          className={bloco ? "relative flex flex-col items-center gap-6" : "rs-deck relative flex flex-col items-center gap-6 pb-16"}
+          className={
+            bloco
+              ? // Fechado: altura 0 em vez de display:none — as páginas mantêm o layout (a paginação
+                // das perguntas abertas mede alturas reais) e o estado/edições não se perdem.
+                `relative flex flex-col items-center gap-6 ${bloco.aberto ? "" : "h-0 overflow-hidden -mt-6 pointer-events-none"}`
+              : "rs-deck relative flex flex-col items-center gap-6 pb-16"
+          }
+          aria-hidden={bloco && !bloco.aberto ? true : undefined}
           data-bloco={bloco ? programa : undefined}
         >
           {pages.map(renderPage)}

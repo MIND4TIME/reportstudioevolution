@@ -37,6 +37,14 @@ function CombinadoConteudo() {
   const [exportando, setExportando] = useState<"pdf" | "pptx" | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmarApagar, setConfirmarApagar] = useState<string | null>(null);
+  // Programas como secções colapsáveis: começam fechados (vê-se a lista de programas logo).
+  const [abertos, setAbertos] = useState<ReadonlySet<number>>(new Set());
+  const alternarBloco = useCallback((i: number) => setAbertos((s) => {
+    const n = new Set(s);
+    if (n.has(i)) n.delete(i);
+    else n.add(i);
+    return n;
+  }), []);
 
   // ── edições da capa/fim gerais (scope __combinado__) ─────────────────────────────────
   const scopeGeral = useMemo(() => ({ programa: PROGRAMA_COMBINADO, turmas: turmasDoScopeCombinado(blocos) }), [blocos]);
@@ -163,7 +171,13 @@ function CombinadoConteudo() {
     if (!deck || !sigla || !todosCarregados) return;
     (document.activeElement as HTMLElement | null)?.blur();
     setExportando(tipo);
+    const abertosAntes = abertos;
     try {
+      // O export desenha as páginas a partir do ecrã: abre todas as secções e espera pelo render.
+      if (abertos.size < blocos.length) {
+        setAbertos(new Set(blocos.map((_, i) => i)));
+        await new Promise((r) => setTimeout(r, 600));
+      }
       // Exportar grava primeiro tudo: capa/fim e cada bloco no seu scope.
       const oks = await Promise.all([guardarGeral(), ...blocosRef.current.map((b) => b?.guardar() ?? Promise.resolve(true))]);
       if (oks.some((ok) => !ok)) return;
@@ -182,6 +196,7 @@ function CombinadoConteudo() {
       console.error(e);
       setErro(`Erro ao gerar o ${tipo.toUpperCase()}.`);
     } finally {
+      setAbertos(abertosAntes);
       setExportando(null);
     }
   }
@@ -212,6 +227,12 @@ function CombinadoConteudo() {
             </span>
             <button onClick={alternarOriginal} className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition">
               {original ? "Voltar às edições" : "Ver original"}
+            </button>
+            <button
+              onClick={() => setAbertos(abertos.size === blocos.length ? new Set() : new Set(blocos.map((_, i) => i)))}
+              className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50 transition"
+            >
+              {abertos.size === blocos.length ? "Fechar todos" : "Abrir todos"}
             </button>
             {!original && apagadasGeral.size > 0 && (
               <button onClick={() => setApagadasGeral(new Set())} className="text-xs text-gray-500 hover:text-gray-700 underline">
@@ -255,7 +276,7 @@ function CombinadoConteudo() {
             sigla={sigla}
             programa={b.programa}
             turmas={b.turmas}
-            bloco={{ prefixo: prefixoBloco(i), modo, onEstado: onEstados[i] }}
+            bloco={{ prefixo: prefixoBloco(i), modo, onEstado: onEstados[i], aberto: abertos.has(i), onAlternar: () => alternarBloco(i) }}
           />
         ))}
 

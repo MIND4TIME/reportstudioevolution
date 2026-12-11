@@ -19,6 +19,11 @@ individuais, banner do programa com o seu scope e trainers, secções) → uma s
 tabelas individuais ficam dentro do bloco do seu programa (antes do banner), não todas juntas
 antes da capa — cada bloco lê-se como o individual.
 
+**No ecrã, cada programa é uma secção colapsável** (começam fechadas; "Abrir todos"). Fechado =
+altura 0, não `display:none`: as páginas ficam montadas, com layout (a paginação das perguntas
+abertas mede alturas reais) e sem perder edições. O export abre todas antes de desenhar e repõe
+depois.
+
 **Um só componente.** `components/report/ProgramaDeck.tsx` é o deck de um programa (dados,
 páginas, edição, gravação, painéis). `/relatorio` usa-o sozinho (página inteira, output igual ao
 de antes); o combinado usa-o como bloco (`prop bloco`).
