@@ -17,7 +17,7 @@
 
 > Mais recente primeiro. Cada alteração substancial (funcionalidade nova, plataforma ou fluxo novo, mudança de estado, automação) acrescenta uma linha aqui.
 
-- **2026-12-11** — Relatório combinado: com 2+ programas do mesmo cliente escolhidos, o seletor oferece "Ver relatório combinado" — um só relatório (capa geral, um bloco por programa, uma página final) e um só PDF/PPTX. "Ver N relatórios em separado" continua. Editar um bloco no combinado é o mesmo que editar o relatório individual desse programa (ADR 0003).
+- **2026-12-11** — Relatório combinado: com 2+ programas do mesmo cliente escolhidos, o seletor oferece "Ver relatório combinado" — um só relatório (capa geral, um bloco por programa — no ecrã em secções que abrem e fecham —, uma página final) e um só PDF/PPTX. "Ver N relatórios em separado" continua. Editar um bloco no combinado é o mesmo que editar o relatório individual desse programa (ADR 0003).
 - **2026-12-09** — Resource Guru removido da app: ligação OAuth, sugestão de formador no relatório e no QUALIS, e as variáveis `RESOURCE_GURU_*`. As sugestões de "quem deu?" no QUALIS ficam só pelas perguntas e pelo relatório. As tabelas `rg_tokens` e `rg_recursos_apagados` ficam no Neon, sem uso.
 - **2026-11-30** — Código de produção juntado ao `main` (incluindo o seletor de vários programas e períodos, que já estava em produção) e repo privado no GitHub ligado à Vercel: o deploy passa a ser por push para `main`.
 - **2026-11-27** — Sugestão de formador (QUALIS) pesada por projeto/notas/proximidade; tabela `rg_recursos_apagados` para recursos apagados do RG.
